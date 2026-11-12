@@ -107,18 +107,35 @@ function pruneClientMessageRequests(session) {
   }
 }
 
+// `accepted` on a duplicate comes only from the flag the original request set
+// when its prompt reached the SDK. It is never inferred from the stored result:
+// an SDK stub reply is `ok: true` without anything having been accepted.
 function duplicateClientMessageResult(record) {
+  const accepted = record?.acceptedByRequest === true ? { accepted: true } : {}
   if (record?.status === 'pending') {
-    return { ok: true, duplicate: true, pending: true }
+    return { ok: true, duplicate: true, pending: true, ...accepted }
   }
   if (record?.status === 'rejected') {
     throw new Error(record.error || 'previous send failed')
   }
   const result = record?.result
   if (result && typeof result === 'object' && !Array.isArray(result)) {
-    return { ...result, duplicate: true }
+    return { ...result, duplicate: true, ...accepted }
   }
-  return { ok: true, duplicate: true, result }
+  return { ok: true, duplicate: true, result, ...accepted }
+}
+
+// Why a `requireIdle` send must be refused, or null when the session is idle.
+// runtimeStatus is checked on its own: during SDK startup it is already set
+// while `streaming` is still false.
+function requireIdleBusyReason(s) {
+  if (s.streaming) return 'streaming'
+  if (s.sendQueue) return 'queued'
+  if (s.pendingPermissions?.size) return 'pending_permission'
+  if (s.pendingAskUser?.size) return 'pending_ask_user'
+  if (s.isResting) return 'resting'
+  if (s.runtimeStatus) return 'runtime_status'
+  return null
 }
 
 function batDebugEnabled() {
@@ -1385,7 +1402,11 @@ registerHandler('claude.sendMessage', async (params) => {
     sessions.delete(sessionId)
     throw new Error(missingSessionCwdError(sessionId))
   }
-  if (s.reloading) throw new Error('Session is reloading; wait before sending a message')
+  const requireIdle = params?.requireIdle === true
+  if (s.reloading) {
+    if (requireIdle) return { ok: false, busy: true, reason: 'reloading' }
+    throw new Error('Session is reloading; wait before sending a message')
+  }
   const sid = shortSessionId(sessionId)
   const prompt = typeof params?.prompt === 'string' ? params.prompt : ''
   const images = Array.isArray(params?.images) ? params.images : null
@@ -1405,11 +1426,23 @@ registerHandler('claude.sendMessage', async (params) => {
       logWarn(`claude.sendMessage(${sid}): duplicate clientMessageId ignored status=${existing.status}`)
       return duplicateClientMessageResult(existing)
     }
+  }
+  // After the duplicate lookup (a resend of an accepted message is answered as
+  // a duplicate even though that message made the session busy) and before
+  // anything is written. No await from here to the record write below, so a
+  // refusal leaves no dedup record, no user echo and no queue entry.
+  if (requireIdle) {
+    const reason = requireIdleBusyReason(s)
+    if (reason) {
+      logInfo(`claude.sendMessage(${sid}): requireIdle refused reason=${reason}`)
+      return { ok: false, busy: true, reason }
+    }
+  }
+  let record = null
+  if (requestId) {
     pruneClientMessageRequests(s)
-    s.clientMessageRequests.set(requestId, {
-      status: 'pending',
-      acceptedAt: Date.now(),
-    })
+    record = { status: 'pending', acceptedAt: Date.now() }
+    s.clientMessageRequests.set(requestId, record)
   }
   if (!isCodexSession(sessionId)) {
     emitUserEcho(params, sessionId, prompt, images)
@@ -1437,6 +1470,7 @@ registerHandler('claude.sendMessage', async (params) => {
   let acked = false
   const accepted = new Promise(resolve => { markAccepted = resolve })
   const onAccepted = () => {
+    if (record) record.acceptedByRequest = true
     acked = true
     markAccepted()
   }
@@ -1455,8 +1489,7 @@ registerHandler('claude.sendMessage', async (params) => {
     if (s.sendQueue === queued) s.sendQueue = null
   })
   s.sendQueue = queued
-  if (requestId) {
-    const record = s.clientMessageRequests.get(requestId)
+  if (record) {
     queued.then(
       result => {
         if (s.clientMessageRequests.get(requestId) !== record) return
