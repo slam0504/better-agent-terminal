@@ -381,6 +381,23 @@ test('the missing-cwd check in buildQueryOptions stays ahead of the CLI binary r
     const at = handlerSource.indexOf(warmUp)
     assert.ok(at === -1 || at > preflight, `${warmUp} must not run before the cwd preflight`)
   }
+  // Warm-up call chain: handler -> startRequireIdleWarmUp -> warmUpLiveQuery -> loadAnthropicSdk + ensureLiveQuery. Other
+  // call sites of the SDK loader and ensureLiveQuery (reload, performSendMessage) are legitimate and not restricted here.
+  const warmUpStart = handlerSource.indexOf('startRequireIdleWarmUp(')
+  assert.notEqual(warmUpStart, -1, 'the handler must start the requireIdle warm-up through startRequireIdleWarmUp(')
+  assert.ok(warmUpStart > preflight, 'startRequireIdleWarmUp( must come after the cwd preflight')
+  const code = stripComments(sendSource)
+  const bodyOf = declaration => {
+    const start = code.indexOf(declaration)
+    assert.notEqual(start, -1, `${declaration} must be declared in claude-send.mjs`)
+    const next = code.slice(start + declaration.length).search(/^(?:function|async function|export)\b/m)
+    assert.notEqual(next, -1, `a top-level declaration must follow ${declaration}`)
+    return code.slice(start, start + declaration.length + next)
+  }
+  assert.ok(bodyOf('function startRequireIdleWarmUp').includes('warmUpLiveQuery('), 'startRequireIdleWarmUp must call warmUpLiveQuery(')
+  const warmUpBody = bodyOf('async function warmUpLiveQuery')
+  assert.ok(warmUpBody.includes('loadAnthropicSdk('), 'warmUpLiveQuery must load the SDK')
+  assert.ok(warmUpBody.includes('ensureLiveQuery('), 'warmUpLiveQuery must bring up the live query')
 })
 
 // ---- isolation evidence -----------------------------------------------------------------------------------------------
