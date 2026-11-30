@@ -15,6 +15,16 @@ let _sdkModule = null
 let _sdkOverrideSet = false
 let _sdkOverride = null
 
+// Environment for one-off SDK queries that are not a BAT terminal's
+// conversation (forkSession, getSupportedModels). Same as process.env minus
+// BAT_AGENT_SESSION_ID, so a stale value inherited by the sidecar cannot
+// identify these CLI processes as a terminal.
+export function oneShotQueryEnv() {
+  const env = { ...process.env }
+  delete env.BAT_AGENT_SESSION_ID
+  return env
+}
+
 export async function loadAnthropicSdk() {
   if (_sdkOverrideSet) return _sdkOverride
   if (_sdkLoadAttempted) return _sdkModule

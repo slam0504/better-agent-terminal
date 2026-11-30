@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { registerHandler, sendEvent } from '../lib/protocol.mjs'
 import { sessions, buildSessionMeta, resetSessionTranscript } from '../lib/state.mjs'
 import { __resolveProjectsDir, archiveFilePath, resolveDataDir } from '../lib/data-paths.mjs'
-import { loadAnthropicSdk } from '../lib/sdk-loader.mjs'
+import { loadAnthropicSdk, oneShotQueryEnv } from '../lib/sdk-loader.mjs'
 import { warn as logWarn } from '../lib/logger.mjs'
 import { stripTaskNotifications, isHarnessNoiseUserText, isCompactSummaryUserText } from '../lib/harness-noise.mjs'
 import { resolveClaudeCliBinaryWithInstall } from './claude-auth.mjs'
@@ -427,6 +427,7 @@ registerHandler('claude.forkSession', async (params) => {
       options: {
         abortController,
         cwd,
+        env: oneShotQueryEnv(),
         resume: currentSdkId,
         forkSession: true,
         maxTurns: 1,
