@@ -42,10 +42,10 @@ type AccountMenuEntry = {
 }
 
 type WorkspaceAccountChip = {
-  kind: 'claude' | 'codex'
+  kind: 'claude' | 'codex' | 'agy'
   label: string
   title: string
-  plan?: string       // active account's subscription tier (Claude only)
+  plan?: string       // active account's subscription tier
   accounts?: AccountMenuEntry[]
   loggedIn?: boolean
   unified?: boolean
@@ -71,7 +71,7 @@ type ClaudeAccountEntry = {
   isDefault?: boolean
 }
 
-type CliVersions = { claude?: string; codex?: string }
+type CliVersions = { claude?: string; codex?: string; agy?: string }
 
 function loadWorkspaceTab(): WorkspaceTab {
   try {
@@ -236,6 +236,10 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
   const [hostUsage, setHostUsage] = useState<HostUsageSnapshot | null>(null)
   const [, setUsageTick] = useState(0)
   useEffect(() => {
+    if (accountChip?.kind === 'agy') {
+      setHostUsage(null)
+      return
+    }
     const provider = accountChip?.kind === 'codex' ? 'codex' : 'claude'
     const apply = () => setHostUsage(getHostUsageSnapshot(provider))
     apply()
@@ -252,7 +256,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
   // null = peeked but unavailable (expired token) — row just shows no usage.
   const [peekedUsage, setPeekedUsage] = useState<Record<string, Record<string, unknown> | null>>({})
   useEffect(() => {
-    if (!accountMenuOpen || accountChip?.kind === 'codex') return
+    if (!accountMenuOpen || accountChip?.kind !== 'claude') return
     const targets = (accountChip?.accounts || []).filter(account => !account.active && account.id)
     if (targets.length === 0) return
     let cancelled = false
@@ -613,6 +617,30 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
       }
       return
     }
+    if (preset === 'agy-agent' || preset === 'agy-agent-worktree') {
+      try {
+        const info = await (host.claude.getAccountInfo(accountTerminal.id) as Promise<{
+          agentInfo?: { name?: string; title?: string; version?: string } | null
+          subscriptionType?: string | null
+          tier?: { name?: string; displayName?: string } | null
+        } | null>).catch(() => null)
+        const tierLabel = info?.tier?.displayName || info?.tier?.name || info?.subscriptionType || undefined
+        const label = tierLabel || info?.agentInfo?.name || 'Local'
+        setAccountChip({
+          kind: 'agy',
+          label,
+          title: info?.agentInfo?.name
+            ? `${info.agentInfo.name}${tierLabel ? ` (${tierLabel})` : ''}`
+            : 'Antigravity (local CLI auth)',
+          plan: tierLabel,
+          loggedIn: true,
+        })
+      } catch (error) {
+        void host.debug.log(`[WorkspaceView] failed to load Antigravity account info: ${errorMessage(error)}`)
+        setAccountChip({ kind: 'agy', label: 'Local', title: 'Antigravity (local CLI auth)', loggedIn: true })
+      }
+      return
+    }
     setAccountChip(null)
   }, [accountTerminal?.id, accountTerminal?.agentPreset, focusedTerminalId])
 
@@ -633,10 +661,12 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
       const status = await host.runtime.getStatus() as {
         claude?: { version?: string | null }
         codex?: { version?: string | null }
+        agy?: { version?: string | null }
       }
       setCliVersions({
         claude: status?.claude?.version || undefined,
         codex: status?.codex?.version || undefined,
+        agy: status?.agy?.version || undefined,
       })
     } catch (error) {
       void host.debug.log(`[WorkspaceView] failed to load CLI versions: ${errorMessage(error)}`)
@@ -803,7 +833,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
         for (const terminal of terminals) {
           // Worker terminals manage their own PTYs internally via WorkerPanel
           if (terminal.procfilePath) continue
-          if (terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-channel' || terminal.agentPreset === 'claude-cli-agent' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree') continue
+          if (terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-channel' || terminal.agentPreset === 'claude-cli-agent' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'agy-agent' || terminal.agentPreset === 'agy-agent-worktree') continue
           // Claude CLI presets are started by ClaudeCliPanel so it can own session restore.
           if (terminal.agentPreset === 'claude-cli' || terminal.agentPreset === 'claude-cli-worktree') continue
           const created = await createWorkspacePty({
@@ -839,7 +869,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
           // the terminal already pointing at it, so the SDK session starts
           // through the normal path with cwd = worktree folder.
           let agentTerminal: TerminalInstance
-          if (defaultAgent === 'claude-code-worktree' || defaultAgent === 'codex-agent-worktree') {
+          if (defaultAgent === 'claude-code-worktree' || defaultAgent === 'codex-agent-worktree' || defaultAgent === 'agy-agent-worktree') {
             const id = uuidv4()
             const wtResult = await host.worktree.create(id, workspace.folderPath, settings.worktreePnpmInstallEnabled === true)
             if (wtResult.success && wtResult.worktreePath) {
@@ -849,7 +879,14 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
                 worktreePath: wtResult.worktreePath,
                 worktreeBranch: wtResult.branchName,
               })
-              workspaceStore.setTerminalGeneratedTitle(agentTerminal.id, defaultAgent === 'codex-agent-worktree' ? 'Codex Agent (worktree)' : 'Claude Agent (worktree)')
+              workspaceStore.setTerminalGeneratedTitle(
+                agentTerminal.id,
+                defaultAgent === 'codex-agent-worktree'
+                  ? 'Codex Agent (worktree)'
+                  : defaultAgent === 'agy-agent-worktree'
+                    ? 'Antigravity (worktree)'
+                    : 'Claude Agent (worktree)',
+              )
             } else {
               // Worktree creation failed — fall back to a normal agent terminal.
               agentTerminal = workspaceStore.addTerminal(workspace.id, defaultAgent as AgentPresetId, { id })
@@ -857,7 +894,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
           } else {
             agentTerminal = workspaceStore.addTerminal(workspace.id, defaultAgent as AgentPresetId)
           }
-          if (defaultAgent !== 'claude-cli' && defaultAgent !== 'claude-cli-worktree' && defaultAgent !== 'claude-cli-agent' && defaultAgent !== 'claude-code' && defaultAgent !== 'claude-channel' && defaultAgent !== 'claude-code-v2' && defaultAgent !== 'claude-code-worktree' && defaultAgent !== 'codex-agent' && defaultAgent !== 'codex-agent-worktree') {
+          if (defaultAgent !== 'claude-cli' && defaultAgent !== 'claude-cli-worktree' && defaultAgent !== 'claude-cli-agent' && defaultAgent !== 'claude-code' && defaultAgent !== 'claude-channel' && defaultAgent !== 'claude-code-v2' && defaultAgent !== 'claude-code-worktree' && defaultAgent !== 'codex-agent' && defaultAgent !== 'codex-agent-worktree' && defaultAgent !== 'agy-agent' && defaultAgent !== 'agy-agent-worktree') {
             const created = await createWorkspacePty({
               id: agentTerminal.id,
               cwd: workspace.folderPath,
@@ -971,7 +1008,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
     if (!preset) return
 
     if (preset.backend === 'sdk' || preset.backend === 'channel') {
-      if (presetId === 'claude-code-worktree' || presetId === 'codex-agent-worktree') {
+      if (presetId === 'claude-code-worktree' || presetId === 'codex-agent-worktree' || presetId === 'agy-agent-worktree') {
         // Build the worktree folder first, then add the terminal already
         // pointing at it — the SDK session starts normally in the worktree.
         const settings = settingsStore.getSettings()
@@ -988,7 +1025,14 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
           worktreePath: wtResult.worktreePath,
           worktreeBranch: wtResult.branchName,
         })
-        workspaceStore.setTerminalGeneratedTitle(terminal.id, presetId === 'codex-agent-worktree' ? 'Codex Agent (worktree)' : 'Claude Agent (worktree)')
+        workspaceStore.setTerminalGeneratedTitle(
+          terminal.id,
+          presetId === 'codex-agent-worktree'
+            ? 'Codex Agent (worktree)'
+            : presetId === 'agy-agent-worktree'
+              ? 'Antigravity (worktree)'
+              : 'Claude Agent (worktree)',
+        )
         workspaceStore.setFocusedTerminal(terminal.id)
         workspaceStore.save()
       } else {
@@ -1103,9 +1147,9 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
   const handleConfirmClose = useCallback((cleanWorktree = false) => {
     if (showCloseConfirm) {
       const terminal = terminals.find(t => t.id === showCloseConfirm)
-      if (terminal?.agentPreset === 'claude-code' || terminal?.agentPreset === 'claude-code-v2' || terminal?.agentPreset === 'claude-code-worktree' || terminal?.agentPreset === 'codex-agent' || terminal?.agentPreset === 'codex-agent-worktree') {
+      if (terminal?.agentPreset === 'claude-code' || terminal?.agentPreset === 'claude-code-v2' || terminal?.agentPreset === 'claude-code-worktree' || terminal?.agentPreset === 'codex-agent' || terminal?.agentPreset === 'codex-agent-worktree' || terminal?.agentPreset === 'agy-agent' || terminal?.agentPreset === 'agy-agent-worktree') {
         host.claude.stopSession(showCloseConfirm)
-        if (cleanWorktree && terminal?.agentPreset === 'claude-code-worktree') {
+        if (cleanWorktree && (terminal?.agentPreset === 'claude-code-worktree' || terminal?.agentPreset === 'agy-agent-worktree')) {
           host.claude.cleanupWorktree(showCloseConfirm, true)
         } else if (cleanWorktree && terminal?.agentPreset === 'codex-agent-worktree') {
           host.worktree.remove(showCloseConfirm, true)
@@ -1128,13 +1172,13 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
     if (!terminal) return
     workspaceStore.setTerminalRuntimeError(id, undefined)
     try {
-      if (terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree') {
-        // Stop and restart Claude session
+      if (terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'agy-agent' || terminal.agentPreset === 'agy-agent-worktree') {
+        // Stop and restart SDK agent session
         await host.claude.stopSession(id)
         await host.claude.startSession(id, {
           cwd: terminal.cwd,
           agentPreset: terminal.agentPreset,
-          ...(terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent-worktree' ? { useWorktree: true, worktreePath: terminal.worktreePath, worktreeBranch: terminal.worktreeBranch } : {}),
+          ...(terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'agy-agent-worktree' ? { useWorktree: true, worktreePath: terminal.worktreePath, worktreeBranch: terminal.worktreeBranch } : {}),
         })
       } else if (terminal.agentPreset === 'claude-cli' || terminal.agentPreset === 'claude-cli-worktree' || terminal.agentPreset === 'claude-cli-agent') {
         await host.pty.kill(id)
@@ -1290,7 +1334,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
               onClick={() => {
                 // Signed-out profiles go straight to the appropriate ceremony
                 // when the local or remote host supports it.
-                if (!accountChip.loggedIn && (
+                if (accountChip.kind !== 'agy' && !accountChip.loggedIn && (
                   !isRemoteConnected
                   || supportsRemoteLogin(remoteAuthCapabilities, accountChip.kind)
                 )) {
@@ -1307,7 +1351,11 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
               <span className="workspace-account-kind">{accountChip.kind}</span>
               {(() => {
                 if (!accountChip.loggedIn) return null
-                const raw = accountChip.kind === 'claude' ? cliVersions?.claude : cliVersions?.codex
+                const raw = accountChip.kind === 'claude'
+                  ? cliVersions?.claude
+                  : accountChip.kind === 'codex'
+                    ? cliVersions?.codex
+                    : cliVersions?.agy
                 if (!raw) return null
                 const short = raw.match(/\d+\.\d+\.\d+/)?.[0] || raw
                 return <span className="workspace-account-version">v{short}</span>
@@ -1337,14 +1385,14 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
                     {accountChip.plan && (
                       <span className="workspace-account-menu-path">{accountChip.plan}</span>
                     )}
-                    {renderAccountUsage(hostUsage)}
+                    {accountChip.kind !== 'agy' && renderAccountUsage(hostUsage)}
                   </div>
                 )}
-                {(accountChip.accounts || []).map(account => (
+                {accountChip.kind !== 'agy' && (accountChip.accounts || []).map(account => (
                   <button
                     key={account.id || account.label}
                     className={`workspace-account-menu-item${account.active ? ' active' : ''}${account.needsLogin ? ' needs-login' : ''}${switchingId === account.id ? ' switching' : ''}`}
-                    onClick={() => { void handleAccountSwitch(account, accountChip.kind) }}
+                    onClick={() => { void handleAccountSwitch(account, accountChip.kind as 'claude' | 'codex') }}
                     title={account.lastAuthError || account.sublabel || account.label}
                     disabled={Boolean(switchingId)}
                   >
@@ -1361,7 +1409,11 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
                       : (account.id ? renderAccountUsage(peekedUsage[account.id]) : null)}
                   </button>
                 ))}
-                {loginPending ? (
+                {accountChip.kind === 'agy' ? (
+                  <div className="workspace-account-menu-hint">
+                    Antigravity uses local agy CLI authentication.
+                  </div>
+                ) : loginPending ? (
                   <div className="workspace-account-menu-pending">
                     <span className="workspace-account-spinner" />
                     <span className="workspace-account-menu-pending-label">{t('workspace.accountLoggingIn')}</span>
@@ -1369,7 +1421,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
                       <button
                         type="button"
                         className="workspace-account-menu-cancel"
-                        onClick={() => { void handleLoginCancel(accountChip.kind) }}
+                        onClick={() => { void handleLoginCancel(accountChip.kind as 'claude' | 'codex') }}
                       >
                         {t('workspace.accountCancelLogin')}
                       </button>
@@ -1383,7 +1435,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
                   ) : supportsRemoteLogin(remoteAuthCapabilities, accountChip.kind) ? (
                     <button
                       className="workspace-account-menu-item workspace-account-menu-action"
-                      onClick={() => { void handleLogin(accountChip.kind) }}
+                      onClick={() => { void handleLogin(accountChip.kind as 'claude' | 'codex') }}
                     >
                       <span className="workspace-account-menu-label">
                         {t('workspace.accountRemoteLoginAction', {
@@ -1399,7 +1451,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
                 ) : (
                   <button
                     className="workspace-account-menu-item workspace-account-menu-action"
-                    onClick={() => { void handleLogin(accountChip.kind) }}
+                    onClick={() => { void handleLogin(accountChip.kind as 'claude' | 'codex') }}
                   >
                     <span className="workspace-account-menu-label">
                       {accountChip.loggedIn ? t('workspace.accountAdd') : t('workspace.accountLogin')}
@@ -1409,6 +1461,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
                 <div className="workspace-account-menu-versions">
                   <span>Claude Code: {cliVersions ? (cliVersions.claude || '—') : '…'}</span>
                   <span>Codex: {cliVersions ? (cliVersions.codex || '—') : '…'}</span>
+                  <span>Antigravity: {cliVersions ? (cliVersions.agy || '—') : '…'}</span>
                 </div>
               </div>
             )}

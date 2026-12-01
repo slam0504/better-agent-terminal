@@ -1252,6 +1252,21 @@ pub fn remove_worktree_native(
     json!({ "success": true })
 }
 
+pub fn remove_tracked_worktree_native(
+    state: &WorktreeState,
+    session_id: &str,
+    delete_branch: bool,
+) -> bool {
+    if session_id.trim().is_empty() {
+        return false;
+    }
+    if let Some(info) = state.remove(session_id) {
+        force_remove_worktree(&info, delete_branch);
+        return true;
+    }
+    false
+}
+
 fn resolve_source_branch(state: &WorktreeState, info: &mut WorktreeInfo) -> String {
     if !info.source_branch.is_empty() {
         return info.source_branch.clone();

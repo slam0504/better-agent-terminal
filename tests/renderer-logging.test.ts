@@ -13,6 +13,7 @@ async function assertNoRendererConsoleLog(file: string) {
 async function main() {
   await assertNoRendererConsoleLog('renderer/src/components/ClaudeAgentPanel.tsx')
   await assertNoRendererConsoleLog('renderer/src/components/CodexAgentPanel.tsx')
+  await assertNoRendererConsoleLog('renderer/src/components/AgyAgentPanel.tsx')
 
   const codexSource = await readFile('renderer/src/components/CodexAgentPanel.tsx', 'utf8')
   assert.equal(

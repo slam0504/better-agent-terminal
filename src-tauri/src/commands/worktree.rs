@@ -8,7 +8,7 @@ use crate::remote_client::RustRemoteClientState;
 use crate::sidecar::BridgeError;
 #[cfg(feature = "desktop")]
 use crate::window_registry;
-pub use bat_git::worktree::WorktreeState;
+pub use bat_git::worktree::{remove_tracked_worktree_native, WorktreeState};
 use bat_git::worktree::{
     create_worktree_native, merge_worktree_native, rehydrate_worktree_native,
     remove_worktree_native, worktree_status_native, WorktreeLogger,

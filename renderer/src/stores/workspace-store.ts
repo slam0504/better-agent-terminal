@@ -1,7 +1,7 @@
 import { host } from '../host-api'
 import { v4 as uuidv4 } from 'uuid'
 import type { Workspace, TerminalInstance, AppState } from '../types'
-import { CODEX_EFFORT_LEVELS } from '../types'
+import { AGY_EFFORT_LEVELS, CODEX_EFFORT_LEVELS } from '../types'
 import { AgentPresetId, getAgentPreset } from '../types/agent-presets'
 import { normalizeAgentParams } from '../types/agent-profiles'
 import { clearPreviewCache } from '../components/TerminalThumbnail'
@@ -52,15 +52,21 @@ function normalizePersistedAgentPreset(value: unknown): AgentPresetId | undefine
   return undefined
 }
 
-export function sdkSessionRuntimeFamily(agentPreset?: AgentPresetId): 'claude' | 'codex' | null {
+export function sdkSessionRuntimeFamily(agentPreset?: AgentPresetId): 'claude' | 'codex' | 'agy' | null {
   if (agentPreset === 'codex-agent' || agentPreset === 'codex-agent-worktree' || agentPreset === 'codex-fugu') return 'codex'
+  if (agentPreset === 'agy-agent' || agentPreset === 'agy-agent-worktree') return 'agy'
   if (agentPreset === 'claude-code' || agentPreset === 'claude-code-v2' || agentPreset === 'claude-code-worktree') return 'claude'
   return null
 }
 
 function defaultModelForNewAgent(agentPreset?: AgentPresetId): string | undefined {
-  if (agentPreset !== 'codex-agent' && agentPreset !== 'codex-agent-worktree') return undefined
-  return settingsStore.getSettings().defaultCodexModel || undefined
+  if (agentPreset === 'codex-agent' || agentPreset === 'codex-agent-worktree') {
+    return settingsStore.getSettings().defaultCodexModel || undefined
+  }
+  if (agentPreset === 'agy-agent' || agentPreset === 'agy-agent-worktree') {
+    return settingsStore.getSettings().defaultAgyModel || undefined
+  }
+  return undefined
 }
 
 class WorkspaceStore {
@@ -401,15 +407,19 @@ class WorkspaceStore {
   }): void {
     const terminal = this.state.terminals.find(t => t.id === terminalId)
     if (!terminal) return
+    const runtimeFamily = sdkSessionRuntimeFamily(terminal.agentPreset)
     const params: Record<string, string> = {}
-    if (meta.codexSandboxMode && ['read-only', 'workspace-write', 'danger-full-access'].includes(meta.codexSandboxMode)) {
+    if (runtimeFamily === 'codex' && meta.codexSandboxMode && ['read-only', 'workspace-write', 'danger-full-access'].includes(meta.codexSandboxMode)) {
       params.sandboxMode = meta.codexSandboxMode
     }
-    if (meta.codexApprovalPolicy && ['untrusted', 'on-request', 'never'].includes(meta.codexApprovalPolicy)) {
+    if (runtimeFamily === 'codex' && meta.codexApprovalPolicy && ['untrusted', 'on-request', 'never'].includes(meta.codexApprovalPolicy)) {
       params.approvalPolicy = meta.codexApprovalPolicy
     }
-    if (sdkSessionRuntimeFamily(terminal.agentPreset) === 'codex'
+    if (runtimeFamily === 'codex'
       && typeof meta.effort === 'string' && (CODEX_EFFORT_LEVELS as readonly string[]).includes(meta.effort)) {
+      params.effortLevel = meta.effort
+    } else if (runtimeFamily === 'agy'
+      && typeof meta.effort === 'string' && (AGY_EFFORT_LEVELS as readonly string[]).includes(meta.effort)) {
       params.effortLevel = meta.effort
     }
     const hasSdkId = Object.prototype.hasOwnProperty.call(meta, 'sdkSessionId')

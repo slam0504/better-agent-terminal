@@ -11,10 +11,13 @@ const PRESET_ORDER = [
   'claude-code',
   'claude-channel',
   'codex-agent',
+  'agy-agent',
   'claude-cli',
   'codex-cli',
+  'agy-cli',
   'claude-code-worktree',
   'codex-agent-worktree',
+  'agy-agent-worktree',
   'claude-cli-worktree',
 ]
 

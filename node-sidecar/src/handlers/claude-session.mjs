@@ -15,6 +15,7 @@ import {
   saveSessionConfig,
   appendSessionMessage,
   clearSessionStream,
+  cancelPendingSends,
   resetSessionTranscript,
 } from '../lib/state.mjs'
 import { normalizeClaudeEffortMode, isUltracodeMode, runtimeEffortForMode } from '../lib/claude-effort.mjs'
@@ -51,6 +52,26 @@ import {
   stopCodexSession,
   wakeCodexSession,
 } from './codex.mjs'
+import {
+  abortAgySession,
+  clientResumeAgySession,
+  getAgyContextUsage,
+  getAgySessionMeta,
+  getAgySessionState,
+  isAgyAgentPreset,
+  isAgyResting,
+  isAgySession,
+  reloadAgySession,
+  resetAgySession,
+  restAgySession,
+  resumeAgySession,
+  setAgyEffort,
+  setAgyModel,
+  setAgyPermissionMode,
+  startAgySession,
+  stopAgySession,
+  wakeAgySession,
+} from './agy.mjs'
 
 function applyWorktreeOptions(sessionId, session) {
   const options = session?.options
@@ -97,6 +118,30 @@ registerHandler('claude.startSession', async (params) => {
     const s = ensureSession(sessionId)
     s.agentPreset = params.options.agentPreset
     return startCodexSession(params)
+  }
+  if (isAgyAgentPreset(params?.options?.agentPreset)) {
+    const hadSession = sessions.has(sessionId)
+    const s = ensureSession(sessionId)
+    const prevPreset = s.agentPreset
+    s.agentPreset = params.options.agentPreset
+    try {
+      const res = await startAgySession(params)
+      if (res && res.ok === false) {
+        if (!hadSession || (!isAgySession(sessionId) && isAgyAgentPreset(prevPreset))) {
+          sessions.delete(sessionId)
+        } else {
+          s.agentPreset = prevPreset
+        }
+      }
+      return res
+    } catch (err) {
+      if (!hadSession || (!isAgySession(sessionId) && isAgyAgentPreset(prevPreset))) {
+        sessions.delete(sessionId)
+      } else {
+        s.agentPreset = prevPreset
+      }
+      throw err
+    }
   }
   const optionsCwd = params?.options?.cwd
   if (typeof optionsCwd !== 'string' || !optionsCwd) {
@@ -162,6 +207,32 @@ async function resumeClaudeSession(params, opts = {}) {
       marker.agentPreset = params.options.agentPreset
     }
     return resumeCodexSession(params)
+  }
+  if (isAgyAgentPreset(params?.options?.agentPreset) || isAgySession(sessionId)) {
+    const hadSession = sessions.has(sessionId)
+    const marker = ensureSession(sessionId)
+    const prevPreset = marker.agentPreset
+    if (isAgyAgentPreset(params?.options?.agentPreset)) {
+      marker.agentPreset = params.options.agentPreset
+    }
+    try {
+      const res = await resumeAgySession(params)
+      if (res && (res.ok === false || res.stale)) {
+        if (!hadSession || (!isAgySession(sessionId) && isAgyAgentPreset(prevPreset))) {
+          sessions.delete(sessionId)
+        } else {
+          marker.agentPreset = prevPreset
+        }
+      }
+      return res
+    } catch (err) {
+      if (!hadSession || (!isAgySession(sessionId) && isAgyAgentPreset(prevPreset))) {
+        sessions.delete(sessionId)
+      } else {
+        marker.agentPreset = prevPreset
+      }
+      throw err
+    }
   }
   const existing = sessions.get(sessionId)
   // Remote clients call resumeSession when (re)opening a session view, so a
@@ -248,6 +319,9 @@ registerHandler('claude.clientResume', async (params) => {
   if (typeof sessionId !== 'string' || !sessionId) {
     throw new Error('claude.clientResume: missing sessionId')
   }
+  if (isAgyAgentPreset(params?.options?.agentPreset) || isAgySession(sessionId)) {
+    return clientResumeAgySession(params)
+  }
   const existing = sessions.get(sessionId)
   const requestedSdkSessionId = typeof params?.sdkSessionId === 'string' ? params.sdkSessionId : ''
   // A reconnecting client may not have persisted the SDK id that the live host
@@ -304,6 +378,7 @@ registerHandler('claude.reloadSession', async (params) => {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('claude.reloadSession: missing sessionId')
   if (isCodexSession(sessionId)) return reloadCodexSession(params)
+  if (isAgySession(sessionId)) return reloadAgySession(params)
   return reloadClaudeSession(sessionId)
 })
 
@@ -311,6 +386,7 @@ registerHandler('claude.restSession', async (params) => {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (isCodexSession(sessionId)) return restCodexSession(params)
+  if (isAgySession(sessionId)) return restAgySession(params)
   const session = sessions.get(sessionId)
   if (!session) return false
   if (session.abortController) {
@@ -340,6 +416,7 @@ registerHandler('claude.wakeSession', async (params) => {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (isCodexSession(sessionId)) return wakeCodexSession(params)
+  if (isAgySession(sessionId)) return wakeAgySession(params)
   const session = sessions.get(sessionId)
   if (!session) return false
   session.isResting = false
@@ -349,6 +426,7 @@ registerHandler('claude.isResting', async (params) => {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (isCodexSession(sessionId)) return isCodexResting(params)
+  if (isAgySession(sessionId)) return isAgyResting(params)
   const session = sessions.get(sessionId)
   return session?.isResting === true
 })
@@ -359,6 +437,7 @@ registerHandler('claude.stopSession', async (params) => {
     throw new Error('claude.stopSession: missing sessionId')
   }
   if (isCodexSession(sessionId)) return stopCodexSession(params)
+  if (isAgySession(sessionId)) return stopAgySession(params)
   const s = sessions.get(sessionId)
   if (s?.abortController) {
     try { s.abortController.abort() } catch { /* already aborted */ }
@@ -374,10 +453,11 @@ registerHandler('claude.abortSession', async (params) => {
     throw new Error('claude.abortSession: missing sessionId')
   }
   if (isCodexSession(sessionId)) return abortCodexSession(params)
+  if (isAgySession(sessionId)) return abortAgySession(params)
   const session = sessions.get(sessionId)
   // Esc always cancels whatever is still waiting in the send queue — see
   // claude.interruptTurn (claude-send.mjs) for why.
-  if (session?.pendingSendCancel) session.pendingSendCancel.cancelled = true
+  cancelPendingSends(session)
   if (session?.abortController) {
     try { session.abortController.abort() } catch { /* already aborted */ }
   }
@@ -429,6 +509,7 @@ registerHandler('claude.setPermissionMode', async (params) => {
   const mode = params?.mode
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (typeof mode !== 'string') return false
+  if (isAgySession(sessionId)) return setAgyPermissionMode(params)
   const s = ensureSession(sessionId)
   s.permissionMode = mode
   // Snapshot immediately rather than waiting for the next sendMessage to do it.
@@ -488,6 +569,7 @@ registerHandler('claude.setModel', async (params) => {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (isCodexSession(sessionId)) return setCodexModel(params)
+  if (isAgySession(sessionId)) return setAgyModel(params)
   const s = ensureSession(sessionId)
   if (typeof params?.model === 'string') s.model = params.model
   if (s.fastMode && !supportsClaudeFastMode(s.model)) {
@@ -547,6 +629,7 @@ registerHandler('claude.setEffort', async (params) => {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (isCodexSession(sessionId)) return setCodexEffort(params)
+  if (isAgySession(sessionId)) return setAgyEffort(params)
   const s = ensureSession(sessionId)
   const prevEffort = s.effort
   const wasUltracode = isUltracodeMode(s.effort) || s.ultracode === true
@@ -579,7 +662,7 @@ registerHandler('claude.setEffort', async (params) => {
 registerHandler('claude.setFastMode', async (params) => {
   const sessionId = params?.sessionId
   const s = sessions.get(sessionId)
-  if (!s || isCodexSession(sessionId) || typeof params?.enabled !== 'boolean') {
+  if (!s || isCodexSession(sessionId) || isAgySession(sessionId) || typeof params?.enabled !== 'boolean') {
     throw new Error('Fast mode requires a started session and a boolean value.')
   }
   refreshFastMode(s)
@@ -606,6 +689,7 @@ registerHandler('claude.resetSession', async (params) => {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (isCodexSession(sessionId)) return resetCodexSession(params)
+  if (isAgySession(sessionId)) return resetAgySession(params)
   const prior = sessions.get(sessionId)
   if (prior?.abortController) {
     try { prior.abortController.abort() } catch { /* already aborted */ }
@@ -627,6 +711,7 @@ registerHandler('claude.resetSession', async (params) => {
 // the given id we return null to match Electron's behaviour.
 registerHandler('claude.getSessionState', async (params) => {
   if (isCodexSession(String(params?.sessionId ?? ''))) return getCodexSessionState(params)
+  if (isAgySession(String(params?.sessionId ?? ''))) return getAgySessionState(params)
   const sessionId = String(params?.sessionId ?? '')
   const s = sessions.get(sessionId)
   if (!s) return null
@@ -682,6 +767,7 @@ function firstPendingData(pending) {
 
 registerHandler('claude.getSessionMeta', async (params) => {
   if (isCodexSession(String(params?.sessionId ?? ''))) return getCodexSessionMeta(params)
+  if (isAgySession(String(params?.sessionId ?? ''))) return getAgySessionMeta(params)
   const s = sessions.get(String(params?.sessionId ?? ''))
   return buildSessionMeta(s)
 })
@@ -701,6 +787,7 @@ registerHandler('claude.getContextUsage', async (params) => {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string') return null
   if (isCodexSession(sessionId)) return null
+  if (isAgySession(sessionId)) return getAgyContextUsage(params)
   const s = sessions.get(sessionId)
   if (!s || !s.lastUsage) return null
   const u = s.lastUsage
