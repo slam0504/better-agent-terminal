@@ -458,11 +458,6 @@ fn legacy_v1_param_keys(channel: &str) -> Option<&'static [&'static str]> {
         | "claude:get-auto-continue"
         | "claude:reset-session"
         | "claude:reload-session"
-        | "claude:get-account-info"
-        | "claude:get-supported-commands"
-        | "claude:get-supported-agents"
-        | "claude:get-session-state"
-        | "claude:get-session-meta"
         | "claude:get-worktree-status"
         | "claude:get-context-usage"
         | "claude:fork-session"
@@ -471,9 +466,15 @@ fn legacy_v1_param_keys(channel: &str) -> Option<&'static [&'static str]> {
         | "claude:is-resting"
         | "claude:clear-archive"
         | "worktree:status" => Some(&["sessionId"]),
-        // A fresh Codex tab asks for its catalogs before the host owns the
-        // session, so the tab's agent preset rides along to pick the runtime.
-        "claude:get-supported-models"
+        // A fresh Codex or Agy tab asks for its catalogs/state/account before
+        // the host owns the session, so the tab's agent preset rides along to
+        // pick the runtime. Trailing args remain optional for 1-arg callers.
+        "claude:get-account-info"
+        | "claude:get-supported-commands"
+        | "claude:get-supported-agents"
+        | "claude:get-session-state"
+        | "claude:get-session-meta"
+        | "claude:get-supported-models"
         | "claude:get-supported-efforts"
         | "claude:get-supported-codex-sandbox-modes"
         | "claude:get-supported-codex-approval-policies" => Some(&["sessionId", "agentPreset"]),
@@ -1774,6 +1775,33 @@ mod tests {
         assert_eq!(params["options"]["historyBefore"], json!(123456));
         assert_eq!(params["sessionId"], json!("session-a"));
         assert!(legacy_v1_args_to_params("claude:client-resume", &args[..16])["options"].get("historyBefore").is_none());
+    }
+
+    #[test]
+    fn session_read_channels_preserve_optional_agent_preset_and_backwards_compat() {
+        for channel in [
+            "claude:get-account-info",
+            "claude:get-supported-commands",
+            "claude:get-supported-agents",
+            "claude:get-session-state",
+            "claude:get-session-meta",
+            "agent:get-account-info",
+            "agent:get-supported-commands",
+            "agent:get-supported-agents",
+            "agent:get-session-state",
+            "agent:get-session-meta",
+        ] {
+            assert_eq!(
+                legacy_v1_args_to_params(channel, &[json!("s1"), json!("agy-agent")]),
+                json!({ "sessionId": "s1", "agentPreset": "agy-agent" }),
+                "{channel} must map 2-arg call with agentPreset"
+            );
+            assert_eq!(
+                legacy_v1_args_to_params(channel, &[json!("s1")]),
+                json!({ "sessionId": "s1" }),
+                "{channel} must preserve 1-arg backwards compatibility"
+            );
+        }
     }
 
 }

@@ -73,6 +73,7 @@ pub struct RuntimeStatus {
     node: RuntimeItemStatus,
     codex: RuntimeItemStatus,
     claude: RuntimeItemStatus,
+    agy: RuntimeItemStatus,
 }
 
 #[derive(Debug, Serialize)]
@@ -212,6 +213,7 @@ pub(crate) fn runtime_status_core(app: &HostContext) -> Result<RuntimeStatus, St
         node: resolve_node_status(app)?,
         codex: resolve_codex_status(app)?,
         claude: resolve_claude_status(app)?,
+        agy: resolve_agy_status(app)?,
     })
 }
 
@@ -796,6 +798,86 @@ fn resolve_claude_status(app: &HostContext) -> Result<RuntimeItemStatus, String>
             .with_catalog_pin(pinned, false));
     }
     Ok(missing_status("claude", true, None).with_catalog_pin(pinned, false))
+}
+
+fn agy_exe_names(os: &str) -> Vec<&'static str> {
+    if os == "windows" {
+        vec!["agy.exe", "agy.cmd", "agy.bat", "agy"]
+    } else {
+        vec!["agy"]
+    }
+}
+
+fn agy_candidates_with(
+    override_path: Option<&str>,
+    path_env: Option<&str>,
+    home_dir: Option<&Path>,
+    os: &str,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut push_unique = |candidate: PathBuf| {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    };
+    if let Some(override_path) = override_path.map(str::trim).filter(|value| !value.is_empty()) {
+        push_unique(PathBuf::from(override_path));
+    }
+    let exe_names = agy_exe_names(os);
+    if let Some(path_env) = path_env {
+        for dir in std::env::split_paths(path_env) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            for exe in &exe_names {
+                push_unique(dir.join(exe));
+            }
+        }
+    }
+    if let Some(home) = home_dir {
+        let local_bin = home.join(".local").join("bin");
+        for exe in &exe_names {
+            push_unique(local_bin.join(exe));
+        }
+    }
+    let standard_dirs: &[&str] = match os {
+        "macos" => &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"],
+        "linux" => &["/usr/local/bin", "/usr/bin", "/bin"],
+        _ => &[],
+    };
+    for dir in standard_dirs {
+        let dir_path = Path::new(dir);
+        for exe in &exe_names {
+            push_unique(dir_path.join(exe));
+        }
+    }
+    candidates
+}
+
+fn agy_candidates(app: &HostContext) -> Vec<PathBuf> {
+    let override_path = std::env::var("BAT_SIDECAR_AGY_BIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| std::env::var("BAT_AGY_PATH").ok());
+    let path_env = std::env::var("PATH").ok();
+    let home = app.home_dir();
+    agy_candidates_with(
+        override_path.as_deref(),
+        path_env.as_deref(),
+        home.as_deref(),
+        std::env::consts::OS,
+    )
+}
+
+fn resolve_agy_status(app: &HostContext) -> Result<RuntimeItemStatus, String> {
+    let candidates = agy_candidates(app);
+    if let Some(path) = first_ready(candidates.clone(), &["--version"]) {
+        return Ok(ready_status("agy", "system", path, &["--version"], false));
+    }
+    if let Some(existing) = candidates.into_iter().find(|path| path.is_file()) {
+        return Ok(ready_status("agy", "system", existing, &["--version"], false));
+    }
+    Ok(missing_status("agy", false, None))
 }
 
 fn managed_claude_cli_path(app: &HostContext) -> Option<PathBuf> {
@@ -1415,5 +1497,49 @@ mod tests {
 
         let cleared = clear_runtime_manifest_value(manifest, None);
         assert_eq!(cleared["runtimes"], json!({}));
+    }
+
+    #[test]
+    fn agy_candidates_include_home_local_bin_and_override() {
+        let home = PathBuf::from("/Users/tester");
+        let path_env = "/custom/bin:/usr/local/bin";
+        let candidates = agy_candidates_with(
+            Some("/opt/override/agy"),
+            Some(path_env),
+            Some(&home),
+            "macos",
+        );
+
+        assert_eq!(candidates[0], PathBuf::from("/opt/override/agy"));
+        assert!(candidates.contains(&PathBuf::from("/custom/bin/agy")));
+        assert!(candidates.contains(&PathBuf::from("/Users/tester/.local/bin/agy")));
+        assert!(candidates.contains(&PathBuf::from("/opt/homebrew/bin/agy")));
+        assert!(candidates.contains(&PathBuf::from("/usr/local/bin/agy")));
+        assert!(candidates.contains(&PathBuf::from("/usr/bin/agy")));
+        assert_eq!(
+            candidates
+                .iter()
+                .filter(|path| *path == &PathBuf::from("/usr/local/bin/agy"))
+                .count(),
+            1,
+            "candidates should be deduplicated"
+        );
+    }
+
+    #[test]
+    fn runtime_status_serializes_agy_without_managed_install() {
+        let status = RuntimeStatus {
+            node: missing_status("node", true, None),
+            codex: missing_status("codex", true, None),
+            claude: missing_status("claude", true, None),
+            agy: missing_status("agy", false, None),
+        };
+        let value = serde_json::to_value(&status).expect("serialize RuntimeStatus");
+        assert!(value.get("node").is_some());
+        assert!(value.get("codex").is_some());
+        assert!(value.get("claude").is_some());
+        assert_eq!(value["agy"]["tool"], json!("agy"));
+        assert_eq!(value["agy"]["canInstallManaged"], json!(false));
+        assert_eq!(value["agy"]["state"], json!("missing"));
     }
 }

@@ -21,14 +21,24 @@ let settingsPayload: Record<string, unknown> = { defaultAgent: 'claude-channel' 
 
 async function main() {
   const { getVisiblePresets } = await import('../renderer/src/types/agent-presets.ts')
+  const { groupAgentPresetsForMenu } = await import('../renderer/src/utils/agent-preset-menu.ts')
   const { settingsStore } = await import('../renderer/src/stores/settings-store.ts')
   const { workspaceStore } = await import('../renderer/src/stores/workspace-store.ts')
 
+  const visibleNonDebug = getVisiblePresets()
   assert.equal(
-    getVisiblePresets().some(preset => preset.id === 'claude-channel'),
+    visibleNonDebug.some(preset => preset.id === 'claude-channel'),
     false,
     'Claude Channel Agent should be hidden when debug mode is false',
   )
+  assert.equal(visibleNonDebug.some(preset => preset.id === 'agy-agent'), true, 'agy-agent should be visible in non-debug mode')
+  assert.equal(visibleNonDebug.some(preset => preset.id === 'agy-agent-worktree'), true, 'agy-agent-worktree should be visible in non-debug mode')
+  assert.equal(visibleNonDebug.some(preset => preset.id === 'agy-cli'), true, 'agy-cli should be visible in non-debug mode')
+
+  const menuGroups = groupAgentPresetsForMenu(visibleNonDebug)
+  assert.equal(menuGroups.standardAgents.some(p => p.id === 'agy-agent'), true, 'agy-agent should appear in standardAgents')
+  assert.equal(menuGroups.worktreeAgents.some(p => p.id === 'agy-agent-worktree'), true, 'agy-agent-worktree should appear in worktreeAgents')
+  assert.equal(menuGroups.standardCli.some(p => p.id === 'agy-cli'), true, 'agy-cli should appear in standardCli')
 
   await settingsStore.load()
   assert.equal(

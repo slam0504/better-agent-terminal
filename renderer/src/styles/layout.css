@@ -505,7 +505,8 @@
 }
 
 .workspace-account-chip-codex,
-.workspace-account-chip-claude {
+.workspace-account-chip-claude,
+.workspace-account-chip-agy {
   cursor: pointer;
 }
 

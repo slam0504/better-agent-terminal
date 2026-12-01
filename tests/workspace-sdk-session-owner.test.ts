@@ -24,6 +24,9 @@ async function main() {
   assert.equal(sdkSessionRuntimeFamily('claude-code-worktree'), 'claude')
   assert.equal(sdkSessionRuntimeFamily('codex-agent'), 'codex')
   assert.equal(sdkSessionRuntimeFamily('codex-agent-worktree'), 'codex')
+  assert.equal(sdkSessionRuntimeFamily('agy-agent'), 'agy')
+  assert.equal(sdkSessionRuntimeFamily('agy-agent-worktree'), 'agy')
+  assert.equal(sdkSessionRuntimeFamily('agy-cli'), null)
   assert.equal(sdkSessionRuntimeFamily('claude-channel'), null)
 
   ;(workspaceStore as unknown as {
@@ -38,6 +41,8 @@ async function main() {
       { id: 'claude-1', workspaceId: 'ws-a', type: 'terminal', agentPreset: 'claude-code', title: 'Claude 1', cwd: '/a', sdkSessionId: 'shared' },
       { id: 'claude-2', workspaceId: 'ws-a', type: 'terminal', agentPreset: 'claude-code-worktree', title: 'Claude 2', cwd: '/a/.bat-worktrees/shared', sdkSessionId: 'shared', claudeCliSessionId: 'cli-shared', worktreePath: '/a/.bat-worktrees/shared', worktreeBranch: 'bat/shared', historyKey: 'shared-history' },
       { id: 'codex-1', workspaceId: 'ws-a', type: 'terminal', agentPreset: 'codex-agent', title: 'Codex 1', cwd: '/a', sdkSessionId: 'shared' },
+      { id: 'agy-1', workspaceId: 'ws-a', type: 'terminal', agentPreset: 'agy-agent', title: 'Antigravity', cwd: '/a', sdkSessionId: 'shared' },
+      { id: 'agy-2', workspaceId: 'ws-a', type: 'terminal', agentPreset: 'agy-agent-worktree', title: 'Antigravity (Worktree)', cwd: '/a/.bat-worktrees/agy', sdkSessionId: 'shared', worktreePath: '/a/.bat-worktrees/agy', worktreeBranch: 'bat/agy' },
     ],
   }))
 
@@ -50,6 +55,21 @@ async function main() {
     workspaceStore.findSdkSessionOwner('shared', 'codex-agent-worktree', 'codex-2')?.id,
     'codex-1',
     'Codex SDK presets should block the same sdk session across Codex terminals',
+  )
+  assert.equal(
+    workspaceStore.findSdkSessionOwner('shared', 'agy-agent-worktree', 'agy-2')?.id,
+    'agy-1',
+    'Agy SDK presets should block the same sdk session across Agy terminals',
+  )
+  assert.equal(
+    workspaceStore.findSdkSessionOwner('shared', 'agy-agent', 'agy-1')?.id,
+    'agy-2',
+    'another Agy owner should still be found when excluding the first Agy owner',
+  )
+  assert.equal(
+    workspaceStore.findSdkSessionOwner('shared', 'agy-cli', 'new-agy-cli'),
+    undefined,
+    'agy-cli (PTY) should not participate in sdk session ownership',
   )
   assert.equal(
     workspaceStore.findSdkSessionOwner('shared', 'codex-agent', 'codex-1'),
@@ -66,6 +86,27 @@ async function main() {
     undefined,
     'non-SDK runtime families should not participate in sdk session ownership',
   )
+
+  workspaceStore.applyTerminalSessionMeta('agy-1', {
+    sdkSessionId: 'agy-thread', codexSandboxMode: 'read-only', effort: 'xhigh',
+  })
+  const agyAdopted = workspaceStore.getState().terminals.find(t => t.id === 'agy-1')!
+  assert.equal(agyAdopted.sdkSessionId, 'agy-thread')
+  assert.equal(agyAdopted.agentParams?.effortLevel, 'xhigh', 'Agy terminal must adopt valid Agy effort')
+  assert.equal(agyAdopted.agentParams?.sandboxMode, undefined, 'Agy terminal must not adopt Codex sandboxMode')
+  assert.equal(
+    workspaceStore.findSdkSessionOwner('agy-thread', 'claude-code', 'claude-1'),
+    undefined,
+    'Agy sdkSessionId must not collide with Claude terminals',
+  )
+  assert.equal(
+    workspaceStore.findSdkSessionOwner('agy-thread', 'codex-agent', 'codex-1'),
+    undefined,
+    'Agy sdkSessionId must not collide with Codex terminals',
+  )
+  const agyStateBeforeInvalid = workspaceStore.getState()
+  workspaceStore.applyTerminalSessionMeta('agy-1', { effort: 'max' })
+  assert.equal(workspaceStore.getState(), agyStateBeforeInvalid, 'non-Agy effort (max) must not overwrite Agy effortLevel')
 
   workspaceStore.applyTerminalSessionMeta('codex-1', {
     sdkSessionId: 'phone-thread', codexSandboxMode: 'read-only', codexApprovalPolicy: 'untrusted', effort: 'xhigh',

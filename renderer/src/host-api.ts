@@ -504,7 +504,7 @@ type NotificationEntry = {
   error?: string
   timestamp: number
   read: boolean
-  agentKind?: 'claude' | 'codex'
+  agentKind?: 'claude' | 'codex' | 'agy'
   kind?: 'remote-client'
   title?: string
 }
@@ -1240,7 +1240,7 @@ function createTauriHost(): BatAppAPI {
           })
         }
         if (key === 'listSessions') {
-          return (cwd: string, agentKind?: 'claude' | 'codex') =>
+          return (cwd: string, agentKind?: 'claude' | 'codex' | 'agy') =>
             getInvoke()<unknown>('claude_list_sessions', { cwd, agentKind })
         }
         if (key === 'scanSkills') {

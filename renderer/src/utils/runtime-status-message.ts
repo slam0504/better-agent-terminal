@@ -7,6 +7,8 @@ const KNOWN_RUNTIME_MESSAGE_KEYS: Record<string, string> = {
   'Preparing Claude request.': 'claude.runtimeStatus.preparingClaude',
   'Still waiting for Claude API response.': 'claude.runtimeStatus.waitingClaude',
   'Still waiting for Codex API response.': 'claude.runtimeStatus.waitingCodex',
+  'Still waiting for Antigravity API response.': 'claude.runtimeStatus.waitingAgy',
+  'Stopping the current agent and restarting.': 'claude.runtimeStatus.reloading',
   'Resuming Codex thread before retrying the API request.': 'claude.runtimeStatus.resumingCodex',
   'Codex account switched. The next message will start a new Codex thread.':
     'claude.runtimeStatus.codexAccountSwitched',

@@ -85,6 +85,10 @@ export function ensureSession(sessionId) {
       // that prompt just because the previous result frame has not fully
       // unwound yet.
       sendQueue: null,
+      // Cancel tokens for all sendMessage calls currently waiting in sendQueue.
+      // Cancelled on interruptTurn / abortSession / stopAgySession so every
+      // queued send skips execution instead of firing after the stop.
+      pendingSendCancels: new Set(),
       // Idempotency records for renderer-originated sends. A Tauri/remote RPC
       // may time out while the SDK turn keeps running; retrying the same
       // clientMessageId must acknowledge the accepted turn instead of
@@ -161,6 +165,20 @@ export function clearSessionStream(session) {
   if (!session) return
   session.streamingText = ''
   session.streamingThinking = ''
+}
+
+export function cancelPendingSends(session) {
+  if (!session) return
+  if (session.pendingSendCancels instanceof Set) {
+    for (const token of session.pendingSendCancels) {
+      if (token) token.cancelled = true
+    }
+    session.pendingSendCancels.clear()
+  }
+  if (session.pendingSendCancel) {
+    session.pendingSendCancel.cancelled = true
+    session.pendingSendCancel = null
+  }
 }
 
 export function updateSessionToolResult(session, toolId, updates) {

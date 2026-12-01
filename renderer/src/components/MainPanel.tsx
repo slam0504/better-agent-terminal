@@ -11,6 +11,7 @@ import { WorktreeMergedChip } from './WorktreeMergedChip'
 // Lazy load heavy components
 const ClaudeAgentPanel = lazy(() => import('./ClaudeAgentPanel').then(m => ({ default: m.ClaudeAgentPanel })))
 const CodexAgentPanel = lazy(() => import('./CodexAgentPanel').then(m => ({ default: m.CodexAgentPanel })))
+const AgyAgentPanel = lazy(() => import('./AgyAgentPanel').then(m => ({ default: m.AgyAgentPanel })))
 const ClaudeChannelAgentPanel = lazy(() => import('./ClaudeChannelAgentPanel').then(m => ({ default: m.ClaudeChannelAgentPanel })))
 const ClaudeCliAgentPanel = lazy(() => import('./ClaudeCliAgentPanel').then(m => ({ default: m.ClaudeCliAgentPanel })))
 const ClaudeCliPanel = lazy(() => import('./ClaudeCliPanel').then(m => ({ default: m.ClaudeCliPanel })))
@@ -32,9 +33,10 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
   const isAgent = terminal.agentPreset && terminal.agentPreset !== 'none'
   const isClaudeChannelAgent = terminal.agentPreset === 'claude-channel'
   const isClaudeCliAgent = terminal.agentPreset === 'claude-cli-agent'
-  const isSdkManaged = terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'codex-fugu'
+  const isSdkManaged = terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'codex-fugu' || terminal.agentPreset === 'agy-agent' || terminal.agentPreset === 'agy-agent-worktree'
   const isClaudeCli = terminal.agentPreset === 'claude-cli' || terminal.agentPreset === 'claude-cli-worktree'
   const isCodexAgent = terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'codex-fugu'
+  const isAgyAgent = terminal.agentPreset === 'agy-agent' || terminal.agentPreset === 'agy-agent-worktree'
   const isClaudeCode = isSdkManaged
   const hasRuntimeError = !!terminal.runtimeError
   const agentConfig = isAgent ? getAgentPreset(terminal.agentPreset!) : null
@@ -222,6 +224,20 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
           <Suspense fallback={<div className="loading-panel" />}>
             {isCodexAgent ? (
               <CodexAgentPanel
+                sessionId={terminal.id}
+                cwd={terminal.cwd}
+                isActive={isActive}
+                workspaceId={workspaceId}
+                onClose={onClose}
+                showUserMsg={showUserMsg}
+                showAssistantMsg={showAssistantMsg}
+                showToolMsg={showToolMsg}
+                showThinkingMsg={showThinkingMsg}
+                isRemoteConnected={isRemoteConnected}
+                onRequestLogin={onRequestLogin}
+              />
+            ) : isAgyAgent ? (
+              <AgyAgentPanel
                 sessionId={terminal.id}
                 cwd={terminal.cwd}
                 isActive={isActive}

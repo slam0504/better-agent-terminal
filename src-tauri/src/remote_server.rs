@@ -2053,6 +2053,70 @@ fn remote_debug_enabled() -> bool {
 ///
 /// Ownership failures stop routing so a client cannot replace another
 /// profile's live session before the desktop has a chance to attach.
+fn prepare_remote_worktree_options(
+    ctx: &HostContext,
+    channel: &str,
+    params: &mut Value,
+) -> Result<(), String> {
+    if !matches!(
+        channel,
+        "claude:start-session" | "claude:resume-session" | "claude:client-resume"
+    ) {
+        return Ok(());
+    }
+    let Some(options) = params.get("options") else {
+        return Ok(());
+    };
+    if options.get("agentPreset").and_then(Value::as_str) != Some("agy-agent-worktree") {
+        return Ok(());
+    }
+    let session_id = string_param(params, "sessionId", channel)?;
+    let mut updated_options = options.clone();
+    if let Some(map) = updated_options.as_object_mut() {
+        map.insert("useWorktree".into(), Value::Bool(true));
+    }
+    let worktree_state = ctx
+        .try_state::<worktree_cmd::WorktreeState>()
+        .ok_or_else(|| "WorktreeState unavailable".to_string())?;
+    updated_options = claude_cmd::prepare_worktree_options_sync(
+        &worktree_state,
+        session_id,
+        Some(updated_options),
+    )
+    .map_err(bridge_error_message)?
+    .unwrap_or(Value::Null);
+    if let Some(params_map) = params.as_object_mut() {
+        params_map.insert("options".into(), updated_options);
+    }
+    Ok(())
+}
+
+fn finish_remote_agy_worktree_cleanup(
+    ctx: &HostContext,
+    params: &Value,
+    pre_cleanup_snapshot: Option<&notification_cmd::AgentNotificationSession>,
+    sidecar_result: Result<Value, String>,
+) -> Result<Value, String> {
+    let session_id = string_param(params, "sessionId", "claude:cleanup-worktree")?;
+    let delete_branch = bool_param(params, "deleteBranch", true);
+    let sidecar_cleaned = sidecar_result
+        .as_ref()
+        .ok()
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let cleaned = claude_cmd::finish_agy_worktree_cleanup_sync(
+        ctx,
+        &session_id,
+        delete_branch,
+        pre_cleanup_snapshot,
+        sidecar_cleaned,
+    );
+    if cleaned {
+        return Ok(json!(true));
+    }
+    sidecar_result
+}
+
 fn register_remote_agent_session(ctx: &HostContext, channel: &str, params: &Value) -> Result<(), String> {
     if !matches!(
         channel,
@@ -2385,8 +2449,15 @@ fn invoke_sidecar_for_remote(
         return Err("Session changed during snapshot; retry sync".into());
     }
     // Ahead of the dispatch below so it covers both runtimes: Codex is served
-    // natively by invoke_rust_for_remote, Claude is forwarded to the sidecar,
-    // and locally both are registered by the same claude_start_session call.
+    // natively by invoke_rust_for_remote, Claude/Agy are forwarded to the sidecar,
+    // and locally all are registered by the same claude_start_session call.
+    let pre_cleanup_snapshot = if channel == "claude:cleanup-worktree" {
+        optional_string_param(&params, "sessionId")
+            .and_then(|session_id| notification_cmd::get_agent_session_snapshot(ctx, &session_id))
+    } else {
+        None
+    };
+    prepare_remote_worktree_options(ctx, channel, &mut params)?;
     register_remote_agent_session(ctx, channel, &params)?;
     crate::rate_limit_resume::cancel_for_command(ctx, channel, &params);
     if let Some(result) = invoke_rust_for_remote(ctx, channel, &params) {
@@ -2406,7 +2477,16 @@ fn invoke_sidecar_for_remote(
     let cfg = ctx.sidecar_spawn_config().map_err(|err| err.message)?;
     let sink = ctx.sidecar_emit_sink();
     let timeout = remote_invoke_timeout(channel);
-    let result = match sidecar.call_with_emit(&cfg, Some(sink), &method, params, timeout) {
+    let sidecar_result = sidecar.call_with_emit(&cfg, Some(sink), &method, params.clone(), timeout);
+    if channel == "claude:cleanup-worktree" {
+        return finish_remote_agy_worktree_cleanup(
+            ctx,
+            &params,
+            pre_cleanup_snapshot.as_ref(),
+            sidecar_result.map_err(|err| err.message),
+        );
+    }
+    let result = match sidecar_result {
         Ok(result) => result,
         Err(err) => {
             if claimed_claude_login {
@@ -2459,6 +2539,13 @@ fn finish_remote_claude_login(
     claude_cmd::finish_claude_login_stage(ctx, stage, channel, result)
 }
 
+fn is_workspace_summary_agent_preset(preset: &str) -> bool {
+    preset.starts_with("codex-agent")
+        || preset.starts_with("agy-agent")
+        || preset.starts_with("claude-code")
+        || preset == "openai-agent"
+}
+
 fn workspace_summary(ctx: &HostContext, sidecar: &SidecarState, params: &Value) -> Result<Value, String> {
     let targets = params.get("targets").and_then(Value::as_array).ok_or("Workspace summary requires targets")?;
     if targets.len() > 64 { return Err("Too many summary workspaces".into()); }
@@ -2502,7 +2589,7 @@ fn workspace_summary(ctx: &HostContext, sidecar: &SidecarState, params: &Value) 
                     total += 1;
                     if !inspect { continue; }
                     let preset = terminal["agentPreset"].as_str().unwrap_or_default();
-                    if !(preset.starts_with("codex-agent") || preset.starts_with("claude-code") || preset == "openai-agent") { continue; }
+                    if !is_workspace_summary_agent_preset(preset) { continue; }
                     match call("claude:get-session-meta", json!({"sessionId":terminal["id"]})) {
                         Ok(meta) if meta.is_null() => {},
                         Ok(meta) => {
@@ -2672,6 +2759,26 @@ fn codex_for_remote_catalog(
     Some(Ok(codex))
 }
 
+fn is_agy_for_remote(ctx: &HostContext, params: &Value) -> bool {
+    let preset = params.get("agentPreset").and_then(Value::as_str);
+    if claude_cmd::is_agy_agent_preset_id(preset) {
+        return true;
+    }
+    if let Some(option_preset) = params
+        .get("options")
+        .and_then(|options| options.get("agentPreset"))
+        .and_then(Value::as_str)
+    {
+        if claude_cmd::is_agy_agent_preset_id(Some(option_preset)) {
+            return true;
+        }
+    }
+    params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .is_some_and(|session_id| claude_cmd::is_agy_session(ctx, session_id))
+}
+
 fn invoke_rust_for_remote(
     ctx: &HostContext,
     channel: &str,
@@ -2812,10 +2919,12 @@ fn invoke_rust_for_remote(
         }
         "claude:get-supported-models" => match codex_for_remote_catalog(ctx, channel, params) {
             Some(route) => route.map(|codex| codex.supported_models()),
+            None if is_agy_for_remote(ctx, params) => return None,
             None => Ok(claude_cmd::claude_builtin_models_native()),
         },
         "claude:get-supported-efforts" => match codex_for_remote_catalog(ctx, channel, params) {
             Some(route) => route.map(|codex| codex.supported_efforts()),
+            None if is_agy_for_remote(ctx, params) => return None,
             None => Ok(claude_cmd::claude_supported_efforts_native()),
         },
         "claude:get-supported-codex-sandbox-modes" => {
@@ -2833,6 +2942,13 @@ fn invoke_rust_for_remote(
         "claude:get-supported-commands" | "claude:get-supported-agents" => {
             match codex_for_remote_session(ctx, channel, params) {
                 Some(route) => route.map(|_| json!([])),
+                None if is_agy_for_remote(ctx, params) => {
+                    if channel == "claude:get-supported-agents" {
+                        Ok(json!([]))
+                    } else {
+                        return None;
+                    }
+                }
                 None => string_param(params, "sessionId", channel).and_then(|session_id| {
                     let Some(session) =
                         notification_cmd::get_agent_session_snapshot(&ctx, &session_id)
@@ -2855,6 +2971,7 @@ fn invoke_rust_for_remote(
         }
         "claude:get-account-info" => match codex_for_remote_session(ctx, channel, params) {
             Some(route) => route.map(|_| Value::Null),
+            None if is_agy_for_remote(ctx, params) => return None,
             None => Ok(claude_cmd::account_info_from_auth_status(
                 &claude_cmd::fetch_auth_status_native(&ctx),
             )),
@@ -3178,14 +3295,25 @@ fn invoke_rust_for_remote(
                 })
             })
         }
-        "claude:list-sessions" => string_param(params, "cwd", channel).and_then(|cwd| {
+        "claude:list-sessions" => {
             let agent_kind = optional_string_param(params, "agentKind");
-            serde_json::to_value(claude_cmd::list_sessions_native(
-                &cwd,
-                agent_kind.as_deref(),
-            ))
-            .map_err(|err| format!("{channel} serialization failed: {err}"))
-        }),
+            if agent_kind.as_deref() == Some("agy") {
+                let cwd = optional_string_param(params, "cwd").unwrap_or_default();
+                if cwd.trim().is_empty() {
+                    Ok(json!([]))
+                } else {
+                    return None;
+                }
+            } else {
+                string_param(params, "cwd", channel).and_then(|cwd| {
+                    serde_json::to_value(claude_cmd::list_sessions_native(
+                        &cwd,
+                        agent_kind.as_deref(),
+                    ))
+                    .map_err(|err| format!("{channel} serialization failed: {err}"))
+                })
+            }
+        }
         "claude:archive-messages" => {
             string_param(params, "sessionId", channel).and_then(|session_id| {
                 let messages = params.get("messages").cloned().unwrap_or(Value::Null);
@@ -3237,17 +3365,41 @@ fn invoke_rust_for_remote(
                     .unwrap_or(Value::Null)
             })
         }
-        "claude:cleanup-worktree" => string_param(params, "sessionId", channel).map(|session_id| {
+        "claude:cleanup-worktree" => {
+            let session_id = match string_param(params, "sessionId", channel) {
+                Ok(value) => value,
+                Err(err) => return Some(Err(err)),
+            };
+            if claude_cmd::is_agy_session(ctx, &session_id) {
+                return None;
+            }
             let delete_branch = bool_param(params, "deleteBranch", true);
             if let Some(session) = notification_cmd::get_agent_session_snapshot(&ctx, &session_id) {
                 if claude_cmd::cleanup_worktree_from_notification_snapshot(&session, delete_branch)
                 {
+                    if let Some(worktree_state) = ctx.try_state::<worktree_cmd::WorktreeState>() {
+                        let _ = worktree_cmd::remove_tracked_worktree_native(
+                            &worktree_state,
+                            &session_id,
+                            delete_branch,
+                        );
+                    }
                     notification_cmd::clear_agent_session_worktree(&ctx, &session_id);
-                    return json!(true);
+                    return Some(Ok(json!(true)));
                 }
             }
-            json!(false)
-        }),
+            if let Some(worktree_state) = ctx.try_state::<worktree_cmd::WorktreeState>() {
+                if worktree_cmd::remove_tracked_worktree_native(
+                    &worktree_state,
+                    &session_id,
+                    delete_branch,
+                ) {
+                    notification_cmd::clear_agent_session_worktree(&ctx, &session_id);
+                    return Some(Ok(json!(true)));
+                }
+            }
+            Ok(json!(false))
+        }
         "settings:load" => remote_app_data_dir(ctx, channel).and_then(|dir| {
             settings_cmd::settings_load_impl(&dir)
                 .map_err(|err| err.to_string())
@@ -3994,6 +4146,13 @@ fn remote_invoke_timeout(channel: &str) -> Duration {
     let canonical = canonical_remote_channel(channel);
     match canonical.as_str() {
         "runtime:get-status" => RUNTIME_STATUS_TIMEOUT,
+        "claude:list-sessions"
+        | "claude:reset-session"
+        | "claude:wake-session"
+        | "claude:set-model"
+        | "claude:set-effort" => {
+            Duration::from_secs(60)
+        }
         "claude:start-session"
         | "claude:resume-session"
         | "claude:reload-session"
@@ -4169,9 +4328,13 @@ mod tests {
             }
         });
         let mut bytes = [0; 100];
-        assert_eq!(
-            stream.read_exact(&mut bytes).unwrap_err().kind(),
-            io::ErrorKind::TimedOut
+        let err = stream.read_exact(&mut bytes).unwrap_err();
+        assert!(
+            matches!(
+                err.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ),
+            "expected TimedOut or WouldBlock on login deadline read, got {err:?}"
         );
         while !stream.expired() {
             thread::sleep(Duration::from_millis(1));
@@ -4417,5 +4580,279 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn workspace_summary_preset_filter_includes_agy_agent_presets() {
+        assert!(is_workspace_summary_agent_preset("agy-agent"));
+        assert!(is_workspace_summary_agent_preset("agy-agent-worktree"));
+        assert!(is_workspace_summary_agent_preset("codex-agent"));
+        assert!(is_workspace_summary_agent_preset("claude-code"));
+        assert!(!is_workspace_summary_agent_preset("agy-cli"));
+        assert!(!is_workspace_summary_agent_preset("codex-cli"));
+        assert!(!is_workspace_summary_agent_preset("none"));
+        assert!(!is_workspace_summary_agent_preset(""));
+    }
+
+    #[test]
+    fn remote_invoke_timeout_covers_agy_list_and_lifecycle_calls() {
+        assert!(remote_invoke_timeout("claude:list-sessions") >= Duration::from_secs(30));
+        assert!(remote_invoke_timeout("agent:list-sessions") >= Duration::from_secs(30));
+        assert!(remote_invoke_timeout("claude:reset-session") >= Duration::from_secs(60));
+        assert!(remote_invoke_timeout("claude:wake-session") >= Duration::from_secs(60));
+        assert_eq!(remote_invoke_timeout("claude:get-account-info"), INVOKE_TIMEOUT);
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn invoke_rust_for_remote_delegates_agy_and_preserves_claude_and_codex() {
+        let root = temp_remote_dir("agy-routing");
+        let profiles = root.join("profiles");
+        fs::create_dir_all(&profiles).unwrap();
+        let profile = profile_cmd::default_entry();
+        fs::write(
+            profiles.join("index.json"),
+            json!({ "profiles": [profile], "activeProfileIds": ["default"] }).to_string(),
+        )
+        .unwrap();
+
+        let mut host = crate::host_context::HeadlessHost::new(
+            Some(root.clone()),
+            Arc::new(|_, _| {}),
+        );
+        host.manage(notification_cmd::AgentNotificationState::default());
+        host.manage(CodexAppServerState::default());
+        host.manage(worktree_cmd::WorktreeState::default());
+        let ctx = HostContext::from_headless(Arc::new(host));
+
+        notification_cmd::register_remote_agent_session_from_options(
+            &ctx,
+            "agy-live",
+            Some(&json!({ "profileId": "default", "cwd": "/repo", "agentPreset": "agy-agent" })),
+        )
+        .unwrap();
+        notification_cmd::register_remote_agent_session_from_options(
+            &ctx,
+            "claude-live",
+            Some(&json!({ "profileId": "default", "cwd": "/repo", "agentPreset": "claude-code" })),
+        )
+        .unwrap();
+
+        // Pre-session agy catalog & account reads delegate to sidecar (None),
+        // while supported-agents returns [] directly.
+        for channel in [
+            "claude:get-supported-models",
+            "claude:get-supported-efforts",
+            "claude:get-supported-commands",
+            "claude:get-account-info",
+        ] {
+            assert!(
+                invoke_rust_for_remote(
+                    &ctx,
+                    channel,
+                    &json!({ "sessionId": "fresh-agy", "agentPreset": "agy-agent" })
+                )
+                .is_none(),
+                "{channel} must delegate pre-session agy-agent to sidecar"
+            );
+            assert!(
+                invoke_rust_for_remote(&ctx, channel, &json!({ "sessionId": "agy-live" }))
+                    .is_none(),
+                "{channel} must delegate live agy session to sidecar"
+            );
+        }
+
+        let agents_res = invoke_rust_for_remote(
+            &ctx,
+            "claude:get-supported-agents",
+            &json!({ "sessionId": "fresh-agy", "agentPreset": "agy-agent" }),
+        )
+        .expect("supported-agents handled")
+        .expect("ok");
+        assert_eq!(agents_res, json!([]));
+
+        // list-sessions with agentKind="agy": empty/missing cwd returns [], non-empty cwd delegates.
+        let empty_list = invoke_rust_for_remote(
+            &ctx,
+            "claude:list-sessions",
+            &json!({ "cwd": "   ", "agentKind": "agy" }),
+        )
+        .expect("empty cwd handled")
+        .expect("ok");
+        assert_eq!(empty_list, json!([]));
+        let missing_cwd_list = invoke_rust_for_remote(
+            &ctx,
+            "claude:list-sessions",
+            &json!({ "agentKind": "agy" }),
+        )
+        .expect("missing cwd handled")
+        .expect("ok");
+        assert_eq!(missing_cwd_list, json!([]));
+        assert!(
+            invoke_rust_for_remote(
+                &ctx,
+                "claude:list-sessions",
+                &json!({ "cwd": "/repo", "agentKind": "agy" }),
+            )
+            .is_none(),
+            "non-empty cwd agy list-sessions must delegate to sidecar"
+        );
+
+        // cleanup-worktree for live agy session delegates to sidecar.
+        assert!(
+            invoke_rust_for_remote(
+                &ctx,
+                "claude:cleanup-worktree",
+                &json!({ "sessionId": "agy-live", "deleteBranch": true }),
+            )
+            .is_none()
+        );
+        // session-state for agy / claude continues returning None (sidecar).
+        assert!(
+            invoke_rust_for_remote(&ctx, "claude:get-session-state", &json!({ "sessionId": "agy-live" }))
+                .is_none()
+        );
+
+        // Non-regression: Claude and Codex catalogs still answer natively.
+        let claude_models = invoke_rust_for_remote(
+            &ctx,
+            "claude:get-supported-models",
+            &json!({ "sessionId": "claude-live", "agentPreset": "claude-code" }),
+        )
+        .expect("claude models")
+        .expect("ok");
+        assert!(claude_models
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|m| m["value"].as_str().unwrap_or("").contains("claude-"))));
+
+        let codex_models = invoke_rust_for_remote(
+            &ctx,
+            "claude:get-supported-models",
+            &json!({ "sessionId": "fresh-codex", "agentPreset": "codex-agent" }),
+        )
+        .expect("codex models")
+        .expect("ok");
+        assert!(codex_models.is_array());
+
+        // Remote worktree prep rejects missing, blank, and non-git cwd for agy-agent-worktree.
+        let mut missing_cwd_params = json!({
+            "sessionId": "agy-wt-missing",
+            "options": {
+                "agentPreset": "agy-agent-worktree"
+            }
+        });
+        let missing_err =
+            prepare_remote_worktree_options(&ctx, "claude:start-session", &mut missing_cwd_params)
+                .expect_err("missing cwd must fail");
+        assert!(missing_err.contains("agy worktree start: missing cwd"));
+
+        let mut blank_cwd_params = json!({
+            "sessionId": "agy-wt-blank",
+            "options": {
+                "cwd": "   ",
+                "agentPreset": "agy-agent-worktree"
+            }
+        });
+        let blank_err =
+            prepare_remote_worktree_options(&ctx, "claude:resume-session", &mut blank_cwd_params)
+                .expect_err("blank cwd must fail");
+        assert!(blank_err.contains("agy worktree start: missing cwd"));
+
+        let mut nonexistent_cwd_params = json!({
+            "sessionId": "agy-wt-nonexistent",
+            "options": {
+                "cwd": root.join("nonexistent-test-path").to_string_lossy().to_string(),
+                "agentPreset": "agy-agent-worktree"
+            }
+        });
+        let nongit_err = prepare_remote_worktree_options(
+            &ctx,
+            "claude:client-resume",
+            &mut nonexistent_cwd_params,
+        )
+        .expect_err("non-git cwd must fail");
+        assert!(nongit_err.contains("Not a git repository"));
+
+        // Remote worktree prep creates worktree and sets useWorktree: true on a real temp git repo.
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        assert!(std::process::Command::new("git")
+            .args(["init"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(&repo)
+            .status();
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.name", "Test User"])
+            .current_dir(&repo)
+            .status();
+        assert!(std::process::Command::new("git")
+            .args(["commit", "--allow-empty", "-m", "init"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+
+        let mut wt_params = json!({
+            "sessionId": "agy-wt-remote",
+            "options": {
+                "cwd": repo.to_string_lossy().to_string(),
+                "agentPreset": "agy-agent-worktree"
+            }
+        });
+        prepare_remote_worktree_options(&ctx, "claude:start-session", &mut wt_params).unwrap();
+        register_remote_agent_session(&ctx, "claude:start-session", &wt_params).unwrap();
+        assert_eq!(wt_params["options"]["useWorktree"], json!(true));
+        let wt_path = wt_params["options"]["worktreePath"]
+            .as_str()
+            .expect("worktreePath")
+            .to_string();
+        let wt_branch = wt_params["options"]["worktreeBranch"]
+            .as_str()
+            .expect("worktreeBranch")
+            .to_string();
+        let orig_cwd = wt_params["options"]["cwd"].as_str().unwrap().to_string();
+        assert!(Path::new(&wt_path).is_dir());
+
+        // Remote cleanup fallback removes orphaned worktree directory/branch, WorktreeState,
+        // and AgentNotificationSession worktree fields even if sidecar returned true as a no-op.
+        let pre_cleanup_snapshot =
+            notification_cmd::get_agent_session_snapshot(&ctx, "agy-wt-remote");
+        notification_cmd::update_agent_session_worktree_from_event(
+            &ctx,
+            "claude:worktree-info",
+            &json!({ "sessionId": "agy-wt-remote", "payload": Value::Null }),
+        );
+        let cleanup_res = finish_remote_agy_worktree_cleanup(
+            &ctx,
+            &json!({ "sessionId": "agy-wt-remote", "deleteBranch": true }),
+            pre_cleanup_snapshot.as_ref(),
+            Ok(json!(true)),
+        )
+        .expect("cleanup ok");
+        assert_eq!(cleanup_res, json!(true));
+        assert!(!Path::new(&wt_path).exists());
+        assert!(!std::process::Command::new("git")
+            .args(["rev-parse", "--verify", &wt_branch])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let wt_state = ctx.state::<worktree_cmd::WorktreeState>();
+        assert_eq!(
+            bat_git::worktree::worktree_status_native(&wt_state, "agy-wt-remote".into()),
+            Value::Null
+        );
+        let session_after =
+            notification_cmd::get_agent_session_snapshot(&ctx, "agy-wt-remote").unwrap();
+        assert!(session_after.worktree_path.is_none());
+        assert!(session_after.worktree_branch.is_none());
+        assert_eq!(session_after.cwd, orig_cwd);
+
+        let _ = fs::remove_dir_all(root);
     }
 }

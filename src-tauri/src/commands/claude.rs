@@ -45,6 +45,8 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use std::os::unix::fs::PermissionsExt;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+const AGY_ACP_TIMEOUT: Duration = Duration::from_secs(60);
+const AGY_DEFAULT_CONTEXT_WINDOW: u64 = 1_048_576;
 // Long-running calls (startSession can boot the agent SDK, sendMessage may
 // stream for minutes). 5 minutes is generous but bounded — callers that
 // need true cancellation should issue abortSession through a separate
@@ -1601,6 +1603,9 @@ fn list_codex_sessions_in_root(root: &Path, cwd: &str) -> Vec<SessionListEntry> 
 }
 
 pub(crate) fn list_sessions_native(cwd: &str, agent_kind: Option<&str>) -> Vec<SessionListEntry> {
+    if agent_kind == Some("agy") {
+        return Vec::new();
+    }
     let Some(home) = home_dir() else {
         return Vec::new();
     };
@@ -1804,10 +1809,23 @@ fn claude_context_window_for_model(model: Option<&str>) -> u64 {
 pub(crate) fn session_meta_from_notification_snapshot(
     session: &notification_cmd::AgentNotificationSession,
 ) -> Value {
+    let is_agy = session.agent_kind.as_deref() == Some("agy");
     if let Some(meta) = session.latest_meta.as_ref() {
+        if is_agy && value_u64(meta, "contextWindow") == 0 {
+            let mut enriched = meta.clone();
+            if let Some(map) = enriched.as_object_mut() {
+                map.insert("contextWindow".into(), json!(AGY_DEFAULT_CONTEXT_WINDOW));
+            }
+            return enriched;
+        }
         return meta.clone();
     }
     let model = session.model.as_deref();
+    let context_window = if is_agy {
+        AGY_DEFAULT_CONTEXT_WINDOW
+    } else {
+        claude_context_window_for_model(model)
+    };
     json!({
         "permissionMode": session.permission_mode.as_deref().unwrap_or("default"),
         "model": session.model.as_deref(),
@@ -1820,7 +1838,7 @@ pub(crate) fn session_meta_from_notification_snapshot(
         "outputTokens": 0,
         "durationMs": 0,
         "numTurns": 0,
-        "contextWindow": claude_context_window_for_model(model),
+        "contextWindow": context_window,
         "maxOutputTokens": 0,
         "contextTokens": 0,
         "cacheReadTokens": 0,
@@ -1885,6 +1903,8 @@ pub(crate) fn context_usage_from_notification_snapshot(
     let model_window = claude_context_window_for_model(model);
     let max_tokens = if context_window > 0 {
         context_window
+    } else if session.agent_kind.as_deref() == Some("agy") {
+        AGY_DEFAULT_CONTEXT_WINDOW
     } else if model_window > 0 {
         model_window
     } else {
@@ -2058,6 +2078,58 @@ pub(crate) fn cleanup_worktree_from_notification_snapshot(
     true
 }
 
+pub(crate) fn finish_agy_worktree_cleanup_sync(
+    ctx: &HostContext,
+    session_id: &str,
+    delete_branch: bool,
+    pre_cleanup_snapshot: Option<&notification_cmd::AgentNotificationSession>,
+    sidecar_cleaned: bool,
+) -> bool {
+    let mut snapshot_cleaned = false;
+    if let Some(snapshot) = pre_cleanup_snapshot {
+        let worktree_still_exists = snapshot
+            .worktree_path
+            .as_deref()
+            .is_some_and(|path| Path::new(path).exists());
+        if snapshot.worktree_path.is_some() && (worktree_still_exists || !sidecar_cleaned) {
+            snapshot_cleaned = cleanup_worktree_from_notification_snapshot(snapshot, delete_branch);
+        }
+    }
+
+    let tracked_cleaned = ctx
+        .try_state::<worktree_cmd::WorktreeState>()
+        .is_some_and(|worktree_state| {
+            worktree_cmd::remove_tracked_worktree_native(&worktree_state, session_id, delete_branch)
+        });
+
+    notification_cmd::clear_agent_session_worktree(ctx, session_id);
+
+    let fallback_cleaned = snapshot_cleaned || tracked_cleaned;
+    if !sidecar_cleaned && fallback_cleaned {
+        if let Some(hub) = ctx.try_state::<crate::event_hub::RuntimeEventHubState>() {
+            if let Some(updated) = notification_cmd::get_agent_session_snapshot(ctx, session_id) {
+                hub.publish(
+                    ctx,
+                    "claude:status",
+                    json!({
+                        "sessionId": session_id,
+                        "meta": session_meta_from_notification_snapshot(&updated),
+                    }),
+                    "tauri-native",
+                );
+            }
+            hub.publish(
+                ctx,
+                "claude:worktree-info",
+                json!({ "sessionId": session_id, "payload": Value::Null }),
+                "tauri-native",
+            );
+        }
+    }
+
+    sidecar_cleaned || fallback_cleaned
+}
+
 pub(crate) fn supported_commands_native(cwd: &Path) -> Vec<SlashCommandEntry> {
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
@@ -2110,6 +2182,10 @@ fn scan_agents_dir(dir: &Path) -> Vec<AgentScanEntry> {
 }
 
 pub(crate) fn supported_agents_native(cwd: &Path) -> Vec<AgentScanEntry> {
+    supported_agents_native_with_home(cwd, home_dir().as_deref())
+}
+
+fn supported_agents_native_with_home(cwd: &Path, home: Option<&Path>) -> Vec<AgentScanEntry> {
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
     let mut push_unique = |entry: AgentScanEntry| {
@@ -2120,7 +2196,7 @@ pub(crate) fn supported_agents_native(cwd: &Path) -> Vec<AgentScanEntry> {
     for entry in scan_agents_dir(&cwd.join(".claude").join("agents")) {
         push_unique(entry);
     }
-    if let Some(home) = home_dir() {
+    if let Some(home) = home {
         for entry in scan_agents_dir(&home.join(".claude").join("agents")) {
             push_unique(entry);
         }
@@ -2623,12 +2699,29 @@ fn emit_codex_route_metric(
     publish_runtime_event(app, "sidecar:metric", payload, "codex-route");
 }
 
-fn is_codex_worktree_options(options: &Option<Value>) -> bool {
+pub(crate) fn is_agy_agent_preset_id(preset: Option<&str>) -> bool {
+    matches!(preset, Some("agy-agent" | "agy-agent-worktree"))
+}
+
+pub(crate) fn is_agy_session(app: &HostContext, session_id: &str) -> bool {
+    notification_cmd::get_agent_session_snapshot(app, session_id)
+        .and_then(|session| session.agent_kind)
+        .as_deref()
+        == Some("agy")
+}
+
+fn options_agent_preset(options: &Option<Value>) -> Option<&str> {
     options
         .as_ref()
         .and_then(|value| value.get("agentPreset"))
         .and_then(Value::as_str)
-        == Some("codex-agent-worktree")
+}
+
+fn is_worktree_agent_preset_options(options: &Option<Value>) -> bool {
+    matches!(
+        options_agent_preset(options),
+        Some("codex-agent-worktree" | "agy-agent-worktree")
+    )
 }
 
 /// Refuse to spawn a local agent when the workspace cwd doesn't point at an
@@ -2679,22 +2772,27 @@ fn ensure_local_agent_session_access(
     .map_err(|message| BridgeError { message })
 }
 
-async fn prepare_codex_worktree_options(
-    worktree_state: worktree_cmd::WorktreeState,
+pub(crate) fn prepare_worktree_options_sync(
+    worktree_state: &worktree_cmd::WorktreeState,
     session_id: String,
     options: Option<Value>,
 ) -> Result<Option<Value>, BridgeError> {
-    if !is_codex_worktree_options(&options) {
+    if !is_worktree_agent_preset_options(&options) {
         return Ok(options);
     }
 
+    let is_agy = is_agy_agent_preset_id(options_agent_preset(&options));
     let mut options_value = options.unwrap_or(Value::Null);
     let cwd = options_value
         .get("cwd")
         .and_then(Value::as_str)
         .filter(|path| !path.trim().is_empty())
         .ok_or_else(|| BridgeError {
-            message: "codex worktree start: missing cwd".into(),
+            message: if is_agy {
+                "agy worktree start: missing cwd".into()
+            } else {
+                "codex worktree start: missing cwd".into()
+            },
         })?
         .to_string();
     let worktree_path = options_value
@@ -2707,25 +2805,24 @@ async fn prepare_codex_worktree_options(
         .and_then(Value::as_str)
         .filter(|branch| !branch.trim().is_empty())
         .map(str::to_string);
-    let result = crate::async_rt::spawn_blocking(move || {
-        worktree_cmd::ensure_worktree_for_session_native(
-            &worktree_state,
-            session_id,
-            cwd,
-            worktree_path,
-            branch_name,
-        )
-    })
-    .await
-    .map_err(|err| BridgeError {
-        message: format!("codex worktree prepare worker failed: {err}"),
-    })??;
+    let result = worktree_cmd::ensure_worktree_for_session_native(
+        worktree_state,
+        session_id,
+        cwd,
+        worktree_path,
+        branch_name,
+    )?;
 
     if result.get("success").and_then(Value::as_bool) != Some(true) {
+        let fallback = if is_agy {
+            "Failed to create Antigravity worktree."
+        } else {
+            "Failed to create Codex Agent worktree."
+        };
         let message = result
             .get("error")
             .and_then(Value::as_str)
-            .unwrap_or("Failed to create Codex Agent worktree.")
+            .unwrap_or(fallback)
             .to_string();
         return Err(BridgeError { message });
     }
@@ -2748,6 +2845,29 @@ async fn prepare_codex_worktree_options(
     }
 
     Ok(Some(options_value))
+}
+
+#[cfg(feature = "desktop")]
+async fn prepare_codex_worktree_options(
+    worktree_state: worktree_cmd::WorktreeState,
+    session_id: String,
+    options: Option<Value>,
+) -> Result<Option<Value>, BridgeError> {
+    if !is_worktree_agent_preset_options(&options) {
+        return Ok(options);
+    }
+    let is_agy = is_agy_agent_preset_id(options_agent_preset(&options));
+    crate::async_rt::spawn_blocking(move || {
+        prepare_worktree_options_sync(&worktree_state, session_id, options)
+    })
+    .await
+    .map_err(|err| BridgeError {
+        message: if is_agy {
+            format!("agy worktree prepare worker failed: {err}")
+        } else {
+            format!("codex worktree prepare worker failed: {err}")
+        },
+    })?
 }
 
 #[derive(Clone)]
@@ -3021,10 +3141,15 @@ impl ClaudeRuntimeRouter {
                 message: format!("codex app-server reset worker failed: {err}"),
             })?;
         }
+        let timeout = if self.routes_to_agy(&session_id, None) {
+            AGY_ACP_TIMEOUT
+        } else {
+            DEFAULT_TIMEOUT
+        };
         self.sidecar_call(
             "claude.resetSession",
             json!({ "sessionId": session_id }),
-            DEFAULT_TIMEOUT,
+            timeout,
         )
         .await
     }
@@ -3144,6 +3269,11 @@ impl ClaudeRuntimeRouter {
                 }
             }
         }
+        let timeout = if self.routes_to_agy(&session_id, options_agent_preset(&options)) {
+            SESSION_TIMEOUT
+        } else {
+            DEFAULT_TIMEOUT
+        };
         self.sidecar_call(
             "claude.resumeSession",
             json!({
@@ -3151,7 +3281,7 @@ impl ClaudeRuntimeRouter {
                 "sdkSessionId": sdk_session_id,
                 "options": options,
             }),
-            DEFAULT_TIMEOUT,
+            timeout,
         )
         .await
     }
@@ -3176,6 +3306,11 @@ impl ClaudeRuntimeRouter {
                 message: format!("codex app-server client resume worker failed: {err}"),
             })?;
         }
+        let timeout = if self.routes_to_agy(&session_id, options_agent_preset(&options)) {
+            SESSION_TIMEOUT
+        } else {
+            DEFAULT_TIMEOUT
+        };
         self.sidecar_call(
             "claude.clientResume",
             json!({
@@ -3183,7 +3318,7 @@ impl ClaudeRuntimeRouter {
                 "sdkSessionId": sdk_session_id,
                 "options": options,
             }),
-            DEFAULT_TIMEOUT,
+            timeout,
         )
         .await
     }
@@ -3195,18 +3330,49 @@ impl ClaudeRuntimeRouter {
         is_codex_agent_preset_id(agent_preset) || self.codex.is_owned(session_id)
     }
 
-    fn supported_models(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
-        if self.routes_to_codex(session_id, agent_preset) {
-            return self.codex.supported_models();
-        }
-        claude_builtin_models_native()
+    fn routes_to_agy(&self, session_id: &str, agent_preset: Option<&str>) -> bool {
+        !self.routes_to_codex(session_id, agent_preset)
+            && (is_agy_agent_preset_id(agent_preset) || is_agy_session(&self.app, session_id))
     }
 
-    fn supported_efforts(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
-        if self.routes_to_codex(session_id, agent_preset) {
-            return self.codex.supported_efforts();
+    async fn supported_models(
+        &self,
+        session_id: String,
+        agent_preset: Option<String>,
+    ) -> Result<Value, BridgeError> {
+        if self.routes_to_codex(&session_id, agent_preset.as_deref()) {
+            return Ok(self.codex.supported_models());
         }
-        claude_supported_efforts_native()
+        if self.routes_to_agy(&session_id, agent_preset.as_deref()) {
+            return self
+                .sidecar_call(
+                    "claude.getSupportedModels",
+                    json!({ "sessionId": session_id, "agentPreset": agent_preset }),
+                    DEFAULT_TIMEOUT,
+                )
+                .await;
+        }
+        Ok(claude_builtin_models_native())
+    }
+
+    async fn supported_efforts(
+        &self,
+        session_id: String,
+        agent_preset: Option<String>,
+    ) -> Result<Value, BridgeError> {
+        if self.routes_to_codex(&session_id, agent_preset.as_deref()) {
+            return Ok(self.codex.supported_efforts());
+        }
+        if self.routes_to_agy(&session_id, agent_preset.as_deref()) {
+            return self
+                .sidecar_call(
+                    "claude.getSupportedEfforts",
+                    json!({ "sessionId": session_id, "agentPreset": agent_preset }),
+                    DEFAULT_TIMEOUT,
+                )
+                .await;
+        }
+        Ok(claude_supported_efforts_native())
     }
 
     fn supported_codex_sandbox_modes(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
@@ -3223,9 +3389,22 @@ impl ClaudeRuntimeRouter {
         codex_supported_approval_policies_native()
     }
 
-    async fn supported_commands(&self, session_id: String) -> Result<Value, BridgeError> {
-        if self.codex.is_owned(&session_id) {
+    async fn supported_commands(
+        &self,
+        session_id: String,
+        agent_preset: Option<String>,
+    ) -> Result<Value, BridgeError> {
+        if self.routes_to_codex(&session_id, agent_preset.as_deref()) {
             return Ok(json!([]));
+        }
+        if self.routes_to_agy(&session_id, agent_preset.as_deref()) {
+            return self
+                .sidecar_call(
+                    "claude.getSupportedCommands",
+                    json!({ "sessionId": session_id, "agentPreset": agent_preset }),
+                    DEFAULT_TIMEOUT,
+                )
+                .await;
         }
         if let Some(cwd) = notification_cmd::get_agent_session_cwd(&self.app, &session_id) {
             return Ok(
@@ -3235,14 +3414,20 @@ impl ClaudeRuntimeRouter {
         }
         self.sidecar_call(
             "claude.getSupportedCommands",
-            json!({ "sessionId": session_id }),
+            json!({ "sessionId": session_id, "agentPreset": agent_preset }),
             DEFAULT_TIMEOUT,
         )
         .await
     }
 
-    async fn supported_agents(&self, session_id: String) -> Result<Value, BridgeError> {
-        if self.codex.is_owned(&session_id) {
+    async fn supported_agents(
+        &self,
+        session_id: String,
+        agent_preset: Option<String>,
+    ) -> Result<Value, BridgeError> {
+        if self.routes_to_codex(&session_id, agent_preset.as_deref())
+            || self.routes_to_agy(&session_id, agent_preset.as_deref())
+        {
             return Ok(json!([]));
         }
         if let Some(cwd) = notification_cmd::get_agent_session_cwd(&self.app, &session_id) {
@@ -3253,15 +3438,28 @@ impl ClaudeRuntimeRouter {
         }
         self.sidecar_call(
             "claude.getSupportedAgents",
-            json!({ "sessionId": session_id }),
+            json!({ "sessionId": session_id, "agentPreset": agent_preset }),
             DEFAULT_TIMEOUT,
         )
         .await
     }
 
-    async fn account_info(&self, session_id: String) -> Result<Value, BridgeError> {
-        if self.codex.is_owned(&session_id) {
+    async fn account_info(
+        &self,
+        session_id: String,
+        agent_preset: Option<String>,
+    ) -> Result<Value, BridgeError> {
+        if self.routes_to_codex(&session_id, agent_preset.as_deref()) {
             return Ok(Value::Null);
+        }
+        if self.routes_to_agy(&session_id, agent_preset.as_deref()) {
+            return self
+                .sidecar_call(
+                    "claude.getAccountInfo",
+                    json!({ "sessionId": session_id, "agentPreset": agent_preset }),
+                    DEFAULT_TIMEOUT,
+                )
+                .await;
         }
         let host = self.app.clone();
         crate::async_rt::spawn_blocking(move || {
@@ -4526,17 +4724,35 @@ pub async fn claude_list_sessions(
     cwd: String,
     agent_kind: Option<String>,
 ) -> Result<Value, BridgeError> {
+    let remote_timeout = if agent_kind.as_deref() == Some("agy") {
+        AGY_ACP_TIMEOUT
+    } else {
+        DEFAULT_TIMEOUT
+    };
     if let Some(result) = remote_invoke_for_window(
         &HostContext::from_app(app.clone()),
         &state,
         &window,
         "agent:list-sessions",
         vec![json!(cwd.clone()), json!(agent_kind.clone())],
-        DEFAULT_TIMEOUT,
+        remote_timeout,
     )
     .await
     {
         return result;
+    }
+    if agent_kind.as_deref() == Some("agy") {
+        if cwd.trim().is_empty() {
+            return Ok(json!([]));
+        }
+        return call_with_timeout_blocking(
+            app,
+            state,
+            "claude.listSessions",
+            json!({ "cwd": cwd, "agentKind": "agy" }),
+            AGY_ACP_TIMEOUT,
+        )
+        .await;
     }
     if agent_kind.as_deref() == Some("codex") {
         let sessions = active_codex_home(&HostContext::from_app(app.clone()))
@@ -4573,8 +4789,9 @@ pub async fn claude_get_supported_models(
         return result;
     }
     ensure_local_agent_session_access(&app, &window, &session_id)?;
-    Ok(ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
-        .supported_models(&session_id, agent_preset.as_deref()))
+    ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
+        .supported_models(session_id, agent_preset)
+        .await
 }
 
 #[cfg(feature = "desktop")]
@@ -4600,8 +4817,9 @@ pub async fn claude_get_supported_efforts(
         return result;
     }
     ensure_local_agent_session_access(&app, &window, &session_id)?;
-    Ok(ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
-        .supported_efforts(&session_id, agent_preset.as_deref()))
+    ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
+        .supported_efforts(session_id, agent_preset)
+        .await
 }
 
 #[cfg(feature = "desktop")]
@@ -4666,13 +4884,14 @@ pub async fn claude_get_supported_commands(
     state: State<'_, SidecarState>,
     codex_state: State<'_, CodexAppServerState>,
     session_id: String,
+    agent_preset: Option<String>,
 ) -> Result<Value, BridgeError> {
     if let Some(result) = remote_invoke_for_window(
         &HostContext::from_app(app.clone()),
         &state,
         &window,
         "agent:get-supported-commands",
-        vec![json!(session_id.clone())],
+        vec![json!(session_id.clone()), json!(agent_preset.clone())],
         DEFAULT_TIMEOUT,
     )
     .await
@@ -4681,7 +4900,7 @@ pub async fn claude_get_supported_commands(
     }
     ensure_local_agent_session_access(&app, &window, &session_id)?;
     ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
-        .supported_commands(session_id)
+        .supported_commands(session_id, agent_preset)
         .await
 }
 
@@ -4693,13 +4912,14 @@ pub async fn claude_get_supported_agents(
     state: State<'_, SidecarState>,
     codex_state: State<'_, CodexAppServerState>,
     session_id: String,
+    agent_preset: Option<String>,
 ) -> Result<Value, BridgeError> {
     if let Some(result) = remote_invoke_for_window(
         &HostContext::from_app(app.clone()),
         &state,
         &window,
         "agent:get-supported-agents",
-        vec![json!(session_id.clone())],
+        vec![json!(session_id.clone()), json!(agent_preset.clone())],
         DEFAULT_TIMEOUT,
     )
     .await
@@ -4708,7 +4928,7 @@ pub async fn claude_get_supported_agents(
     }
     ensure_local_agent_session_access(&app, &window, &session_id)?;
     ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
-        .supported_agents(session_id)
+        .supported_agents(session_id, agent_preset)
         .await
 }
 
@@ -4720,13 +4940,14 @@ pub async fn claude_get_account_info(
     state: State<'_, SidecarState>,
     codex_state: State<'_, CodexAppServerState>,
     session_id: String,
+    agent_preset: Option<String>,
 ) -> Result<Value, BridgeError> {
     if let Some(result) = remote_invoke_for_window(
         &HostContext::from_app(app.clone()),
         &state,
         &window,
         "agent:get-account-info",
-        vec![json!(session_id.clone())],
+        vec![json!(session_id.clone()), json!(agent_preset.clone())],
         DEFAULT_TIMEOUT,
     )
     .await
@@ -4735,7 +4956,7 @@ pub async fn claude_get_account_info(
     }
     ensure_local_agent_session_access(&app, &window, &session_id)?;
     ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
-        .account_info(session_id)
+        .account_info(session_id, agent_preset)
         .await
 }
 
@@ -4754,7 +4975,7 @@ pub async fn claude_get_session_state(
         &state,
         &window,
         "agent:get-session-state",
-        vec![json!(session_id.clone())],
+        vec![json!(session_id.clone()), json!(agent_preset.clone())],
         DEFAULT_TIMEOUT,
     )
     .await
@@ -4782,7 +5003,7 @@ pub async fn claude_get_session_meta(
         &state,
         &window,
         "agent:get-session-meta",
-        vec![json!(session_id.clone())],
+        vec![json!(session_id.clone()), json!(agent_preset.clone())],
         DEFAULT_TIMEOUT,
     )
     .await
@@ -4913,30 +5134,79 @@ pub async fn claude_cleanup_worktree(
         return result;
     }
     ensure_local_agent_session_access(&app, &window, &session_id)?;
-    if let Some(session) = notification_cmd::get_agent_session_snapshot(
-        &HostContext::from_app(app.clone()),
-        &session_id,
-    ) {
+    let ctx = HostContext::from_app(app.clone());
+    let pre_cleanup_snapshot = notification_cmd::get_agent_session_snapshot(&ctx, &session_id);
+    let is_agy = pre_cleanup_snapshot
+        .as_ref()
+        .and_then(|session| session.agent_kind.as_deref())
+        == Some("agy");
+    if is_agy {
+        let sidecar_result = call_blocking(
+            app.clone(),
+            state.clone(),
+            "claude.cleanupWorktree",
+            json!({
+                "sessionId": session_id.clone(),
+                "deleteBranch": delete_branch,
+            }),
+        )
+        .await;
+        let sidecar_cleaned = sidecar_result
+            .as_ref()
+            .ok()
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let cleanup_ctx = ctx.clone();
+        let cleanup_session_id = session_id.clone();
+        let cleanup_snapshot = pre_cleanup_snapshot.clone();
+        let cleaned = crate::async_rt::spawn_blocking(move || {
+            finish_agy_worktree_cleanup_sync(
+                &cleanup_ctx,
+                &cleanup_session_id,
+                delete_branch,
+                cleanup_snapshot.as_ref(),
+                sidecar_cleaned,
+            )
+        })
+        .await
+        .map_err(|err| BridgeError {
+            message: format!("claude.cleanupWorktree native worker failed: {err}"),
+        })?;
+        if cleaned {
+            return Ok(json!(true));
+        }
+        return sidecar_result;
+    }
+    if let Some(session) = pre_cleanup_snapshot {
         if session.worktree_path.is_some() {
             let native_session = session.clone();
+            let cleanup_ctx = ctx.clone();
+            let cleanup_session_id = session_id.clone();
             let cleaned = crate::async_rt::spawn_blocking(move || {
-                cleanup_worktree_from_notification_snapshot(&native_session, delete_branch)
+                let snapshot_cleaned =
+                    cleanup_worktree_from_notification_snapshot(&native_session, delete_branch);
+                let tracked_cleaned = cleanup_ctx
+                    .try_state::<worktree_cmd::WorktreeState>()
+                    .is_some_and(|worktree_state| {
+                        worktree_cmd::remove_tracked_worktree_native(
+                            &worktree_state,
+                            &cleanup_session_id,
+                            delete_branch,
+                        )
+                    });
+                snapshot_cleaned || tracked_cleaned
             })
             .await
             .map_err(|err| BridgeError {
                 message: format!("claude.cleanupWorktree native worker failed: {err}"),
             })?;
             if cleaned {
-                notification_cmd::clear_agent_session_worktree(
-                    &HostContext::from_app(app.clone()),
-                    &session_id,
-                );
-                if let Some(updated) = notification_cmd::get_agent_session_snapshot(
-                    &HostContext::from_app(app.clone()),
-                    &session_id,
-                ) {
+                notification_cmd::clear_agent_session_worktree(&ctx, &session_id);
+                if let Some(updated) =
+                    notification_cmd::get_agent_session_snapshot(&ctx, &session_id)
+                {
                     publish_runtime_event(
-                        &HostContext::from_app(app.clone()),
+                        &ctx,
                         "claude:status",
                         json!({
                             "sessionId": session_id.as_str(),
@@ -4946,7 +5216,7 @@ pub async fn claude_cleanup_worktree(
                     );
                 }
                 publish_runtime_event(
-                    &HostContext::from_app(app.clone()),
+                    &ctx,
                     "claude:worktree-info",
                     json!({ "sessionId": session_id.as_str(), "payload": Value::Null }),
                     "tauri-native",
@@ -4954,6 +5224,33 @@ pub async fn claude_cleanup_worktree(
                 return Ok(json!(true));
             }
         }
+    }
+    let cleanup_ctx = ctx.clone();
+    let cleanup_session_id = session_id.clone();
+    let tracked_cleaned = crate::async_rt::spawn_blocking(move || {
+        cleanup_ctx
+            .try_state::<worktree_cmd::WorktreeState>()
+            .is_some_and(|worktree_state| {
+                worktree_cmd::remove_tracked_worktree_native(
+                    &worktree_state,
+                    &cleanup_session_id,
+                    delete_branch,
+                )
+            })
+    })
+    .await
+    .map_err(|err| BridgeError {
+        message: format!("claude.cleanupWorktree native worker failed: {err}"),
+    })?;
+    if tracked_cleaned {
+        notification_cmd::clear_agent_session_worktree(&ctx, &session_id);
+        publish_runtime_event(
+            &ctx,
+            "claude:worktree-info",
+            json!({ "sessionId": session_id.as_str(), "payload": Value::Null }),
+            "tauri-native",
+        );
+        return Ok(json!(true));
     }
     let result = call_blocking(
         app.clone(),
@@ -4966,10 +5263,7 @@ pub async fn claude_cleanup_worktree(
     )
     .await?;
     if result.as_bool().unwrap_or(false) {
-        notification_cmd::clear_agent_session_worktree(
-            &HostContext::from_app(app.clone()),
-            &session_id,
-        );
+        notification_cmd::clear_agent_session_worktree(&ctx, &session_id);
     }
     Ok(result)
 }
@@ -5126,8 +5420,14 @@ pub async fn claude_set_model(
     model: String,
     auto_compact_window: Option<i64>,
 ) -> Result<Value, BridgeError> {
+    let host_ctx = HostContext::from_app(app.clone());
+    let timeout = if is_agy_session(&host_ctx, &session_id) {
+        AGY_ACP_TIMEOUT
+    } else {
+        DEFAULT_TIMEOUT
+    };
     if let Some(result) = remote_invoke_for_window(
-        &HostContext::from_app(app.clone()),
+        &host_ctx,
         &state,
         &window,
         "agent:set-model",
@@ -5136,7 +5436,7 @@ pub async fn claude_set_model(
             json!(model.clone()),
             json!(auto_compact_window),
         ],
-        DEFAULT_TIMEOUT,
+        timeout,
     )
     .await
     {
@@ -5144,24 +5444,25 @@ pub async fn claude_set_model(
     }
     ensure_local_agent_session_access(&app, &window, &session_id)?;
     if let Some(value) = codex_state.set_model(
-        &HostContext::from_app(app.clone()),
+        &host_ctx,
         &session_id,
         model.clone(),
     ) {
         return Ok(value);
     }
-    let result = call_blocking(
+    let result = call_with_timeout_blocking(
         app.clone(),
         state,
         "claude.setModel",
         json!({
             "sessionId": session_id, "model": model, "autoCompactWindow": auto_compact_window,
         }),
+        timeout,
     )
     .await?;
     if result.as_bool().unwrap_or(false) {
         notification_cmd::update_agent_session_model(
-            &HostContext::from_app(app.clone()),
+            &host_ctx,
             &session_id,
             &model,
             auto_compact_window,
@@ -5180,13 +5481,19 @@ pub async fn claude_set_effort(
     session_id: String,
     effort: String,
 ) -> Result<Value, BridgeError> {
+    let host_ctx = HostContext::from_app(app.clone());
+    let timeout = if is_agy_session(&host_ctx, &session_id) {
+        AGY_ACP_TIMEOUT
+    } else {
+        DEFAULT_TIMEOUT
+    };
     if let Some(result) = remote_invoke_for_window(
-        &HostContext::from_app(app.clone()),
+        &host_ctx,
         &state,
         &window,
         "agent:set-effort",
         vec![json!(session_id.clone()), json!(effort.clone())],
-        DEFAULT_TIMEOUT,
+        timeout,
     )
     .await
     {
@@ -5194,24 +5501,25 @@ pub async fn claude_set_effort(
     }
     ensure_local_agent_session_access(&app, &window, &session_id)?;
     if let Some(value) = codex_state.set_effort(
-        &HostContext::from_app(app.clone()),
+        &host_ctx,
         &session_id,
         effort.clone(),
     ) {
         return Ok(value);
     }
-    let result = call_blocking(
+    let result = call_with_timeout_blocking(
         app.clone(),
         state,
         "claude.setEffort",
         json!({
             "sessionId": session_id, "effort": effort,
         }),
+        timeout,
     )
     .await?;
     if result.as_bool().unwrap_or(false) {
         notification_cmd::update_agent_session_effort(
-            &HostContext::from_app(app.clone()),
+            &host_ctx,
             &session_id,
             &effort,
         );
@@ -5271,7 +5579,11 @@ pub async fn claude_reset_session(
         &window,
         "agent:reset-session",
         vec![json!(session_id.clone())],
-        DEFAULT_TIMEOUT,
+        if is_agy_session(&HostContext::from_app(app.clone()), &session_id) {
+            AGY_ACP_TIMEOUT
+        } else {
+            DEFAULT_TIMEOUT
+        },
     )
     .await
     {
@@ -5449,13 +5761,19 @@ pub async fn claude_wake_session(
     codex_state: State<'_, CodexAppServerState>,
     session_id: String,
 ) -> Result<Value, BridgeError> {
+    let ctx = HostContext::from_app(app.clone());
+    let timeout = if is_agy_session(&ctx, &session_id) {
+        AGY_ACP_TIMEOUT
+    } else {
+        DEFAULT_TIMEOUT
+    };
     if let Some(result) = remote_invoke_for_window(
-        &HostContext::from_app(app.clone()),
+        &ctx,
         &state,
         &window,
         "agent:wake-session",
         vec![json!(session_id.clone())],
-        DEFAULT_TIMEOUT,
+        timeout,
     )
     .await
     {
@@ -5465,11 +5783,12 @@ pub async fn claude_wake_session(
     if let Some(value) = codex_state.wake_session(&session_id) {
         return Ok(value);
     }
-    let result = call_blocking(
+    let result = call_with_timeout_blocking(
         app.clone(),
         state,
         "claude.wakeSession",
         json!({ "sessionId": session_id.clone() }),
+        timeout,
     )
     .await?;
     if result.as_bool().unwrap_or(false) {
@@ -6688,18 +7007,42 @@ mod tests {
     fn supported_agents_native_reads_frontmatter() {
         let base = temp_data_dir("supported-agents");
         let agent_dir = base.join(".claude").join("agents");
+        let fake_home = base.join("fake-home");
         fs::create_dir_all(&agent_dir).unwrap();
+        fs::create_dir_all(&fake_home).unwrap();
         fs::write(
             agent_dir.join("reviewer.md"),
             "---\nname: reviewer\ndescription: Review code\nmodel: claude-sonnet-4-6\n---\n# Ignored",
         )
         .unwrap();
 
-        let agents = supported_agents_native(&base);
+        let agents = supported_agents_native_with_home(&base, Some(&fake_home));
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].name, "reviewer");
         assert_eq!(agents[0].description, "Review code");
         assert_eq!(agents[0].model.as_deref(), Some("claude-sonnet-4-6"));
+
+        let global_agent_dir = fake_home.join(".claude").join("agents");
+        fs::create_dir_all(&global_agent_dir).unwrap();
+        fs::write(
+            global_agent_dir.join("reviewer.md"),
+            "---\nname: reviewer\ndescription: Global review should be shadowed\nmodel: claude-haiku-4-5\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            global_agent_dir.join("architect.md"),
+            "---\nname: architect\ndescription: Plan architecture\n---\n",
+        )
+        .unwrap();
+
+        let merged_agents = supported_agents_native_with_home(&base, Some(&fake_home));
+        assert_eq!(merged_agents.len(), 2);
+        assert_eq!(merged_agents[0].name, "reviewer");
+        assert_eq!(merged_agents[0].description, "Review code");
+        assert_eq!(merged_agents[0].model.as_deref(), Some("claude-sonnet-4-6"));
+        assert_eq!(merged_agents[1].name, "architect");
+        assert_eq!(merged_agents[1].description, "Plan architecture");
+        assert_eq!(merged_agents[1].model, None);
 
         fs::remove_dir_all(base).ok();
     }
@@ -6845,5 +7188,423 @@ mod tests {
         assert_eq!(clear_archive_in_dir(&data_dir, ""), false);
 
         fs::remove_dir_all(data_dir).ok();
+    }
+
+    #[test]
+    fn agy_preset_helper_identifies_sdk_agy_presets_only() {
+        assert!(is_agy_agent_preset_id(Some("agy-agent")));
+        assert!(is_agy_agent_preset_id(Some("agy-agent-worktree")));
+        assert!(!is_agy_agent_preset_id(Some("agy-cli")));
+        assert!(!is_agy_agent_preset_id(Some("claude-code")));
+        assert!(!is_agy_agent_preset_id(Some("codex-agent")));
+        assert!(!is_agy_agent_preset_id(None));
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn agy_session_and_router_helpers_detect_registered_agy_sessions() {
+        let root = temp_data_dir("agy-router-helpers");
+        let profiles = root.join("profiles");
+        fs::create_dir_all(&profiles).unwrap();
+        let profile = crate::commands::profile::default_entry();
+        fs::write(
+            profiles.join("index.json"),
+            json!({ "profiles": [profile], "activeProfileIds": ["default"] }).to_string(),
+        )
+        .unwrap();
+
+        let mut host = crate::host_context::HeadlessHost::new(
+            Some(root.clone()),
+            Arc::new(|_, _| {}),
+        );
+        host.manage(notification_cmd::AgentNotificationState::default());
+        let app = HostContext::from_headless(Arc::new(host));
+
+        notification_cmd::register_remote_agent_session_from_options(
+            &app,
+            "agy-1",
+            Some(&json!({ "profileId": "default", "cwd": "/repo", "agentPreset": "agy-agent" })),
+        )
+        .unwrap();
+        notification_cmd::register_remote_agent_session_from_options(
+            &app,
+            "claude-1",
+            Some(&json!({ "profileId": "default", "cwd": "/repo", "agentPreset": "claude-code" })),
+        )
+        .unwrap();
+
+        assert!(is_agy_session(&app, "agy-1"));
+        assert!(!is_agy_session(&app, "claude-1"));
+        assert!(!is_agy_session(&app, "missing"));
+
+        let router = ClaudeRuntimeRouter::from_ctx(
+            app,
+            SidecarState::default(),
+            CodexAppServerState::default(),
+        );
+        assert!(router.routes_to_agy("agy-1", None));
+        assert!(router.routes_to_agy("fresh", Some("agy-agent")));
+        assert!(router.routes_to_agy("fresh", Some("agy-agent-worktree")));
+        assert!(!router.routes_to_agy("claude-1", None));
+        assert!(!router.routes_to_agy("fresh", Some("agy-cli")));
+        assert!(!router.routes_to_agy("fresh", Some("codex-agent")));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn list_sessions_native_returns_empty_for_agy() {
+        let dir = temp_data_dir("agy-list-sessions-native");
+        fs::create_dir_all(&dir).unwrap();
+        let sessions = list_sessions_native(&dir.to_string_lossy(), Some("agy"));
+        assert!(sessions.is_empty());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn agy_session_meta_and_context_usage_use_1m_default_window() {
+        let mut session = notification_cmd::AgentNotificationSession {
+            window_id: Some("main".into()),
+            profile_id: Some("default".into()),
+            workspace_id: None,
+            workspace_name: None,
+            cwd: "/repo".into(),
+            agent_kind: Some("agy".into()),
+            model: Some("gemini-4-neon".into()),
+            permission_mode: Some("default".into()),
+            effort: Some("high".into()),
+            auto_compact_window: None,
+            sdk_session_id: Some("acp-1".into()),
+            codex_sandbox_mode: None,
+            codex_approval_policy: None,
+            latest_meta: None,
+            original_cwd: None,
+            worktree_path: None,
+            worktree_branch: None,
+            auto_continue: None,
+            is_resting: false,
+        };
+
+        let meta_without_latest = session_meta_from_notification_snapshot(&session);
+        assert_eq!(meta_without_latest["contextWindow"], json!(1_048_576));
+
+        session.latest_meta = Some(json!({
+            "model": "gemini-4-neon",
+            "inputTokens": 1200,
+            "outputTokens": 300,
+            "contextWindow": 0,
+        }));
+        let meta_with_zero_window = session_meta_from_notification_snapshot(&session);
+        assert_eq!(meta_with_zero_window["contextWindow"], json!(1_048_576));
+
+        let usage = context_usage_from_notification_snapshot(&session).expect("context usage");
+        assert_eq!(usage["maxTokens"], json!(1_048_576));
+        assert_eq!(usage["totalTokens"], json!(1200));
+    }
+
+    #[test]
+    fn agy_context_usage_prioritizes_1m_default_over_claude_model_table() {
+        let session = notification_cmd::AgentNotificationSession {
+            window_id: Some("main".into()),
+            profile_id: Some("default".into()),
+            workspace_id: None,
+            workspace_name: None,
+            cwd: "/repo".into(),
+            agent_kind: Some("agy".into()),
+            model: Some("claude-sonnet-5-5".into()),
+            permission_mode: Some("default".into()),
+            effort: Some("high".into()),
+            auto_compact_window: None,
+            sdk_session_id: Some("acp-claude-model".into()),
+            codex_sandbox_mode: None,
+            codex_approval_policy: None,
+            latest_meta: Some(json!({
+                "model": "claude-sonnet-5-5",
+                "inputTokens": 2400,
+                "outputTokens": 150,
+                "contextWindow": 0,
+            })),
+            original_cwd: None,
+            worktree_path: None,
+            worktree_branch: None,
+            auto_continue: None,
+            is_resting: false,
+        };
+
+        let usage = context_usage_from_notification_snapshot(&session).expect("context usage");
+        assert_eq!(usage["maxTokens"], json!(1_048_576));
+        assert_eq!(usage["totalTokens"], json!(2400));
+    }
+
+    #[test]
+    fn worktree_options_prep_covers_codex_and_agy_worktree() {
+        assert!(is_worktree_agent_preset_options(&Some(
+            json!({ "agentPreset": "agy-agent-worktree" })
+        )));
+        assert!(is_worktree_agent_preset_options(&Some(
+            json!({ "agentPreset": "codex-agent-worktree" })
+        )));
+        assert!(!is_worktree_agent_preset_options(&Some(
+            json!({ "agentPreset": "agy-agent" })
+        )));
+        assert!(!is_worktree_agent_preset_options(&Some(
+            json!({ "agentPreset": "claude-code" })
+        )));
+        assert!(!is_worktree_agent_preset_options(&None));
+
+        let worktree_state = worktree_cmd::WorktreeState::default();
+        let err = prepare_worktree_options_sync(
+            &worktree_state,
+            "agy-wt-missing".into(),
+            Some(json!({ "agentPreset": "agy-agent-worktree" })),
+        )
+        .expect_err("missing cwd must fail");
+        assert!(err.message.contains("agy worktree start: missing cwd"));
+
+        let repo = temp_data_dir("agy-worktree-repo");
+        fs::create_dir_all(&repo).unwrap();
+        let git_init = Command::new("git")
+            .args(["init"])
+            .current_dir(&repo)
+            .status()
+            .expect("git init");
+        assert!(git_init.success());
+        let _ = Command::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(&repo)
+            .status();
+        let _ = Command::new("git")
+            .args(["config", "user.name", "Test User"])
+            .current_dir(&repo)
+            .status();
+        let git_commit = Command::new("git")
+            .args(["commit", "--allow-empty", "-m", "init"])
+            .current_dir(&repo)
+            .status()
+            .expect("git commit");
+        assert!(git_commit.success());
+
+        let prepared = prepare_worktree_options_sync(
+            &worktree_state,
+            "agy-wt-1".into(),
+            Some(json!({
+                "agentPreset": "agy-agent-worktree",
+                "cwd": repo.to_string_lossy().to_string(),
+            })),
+        )
+        .expect("prepare agy worktree")
+        .expect("options value");
+
+        assert_eq!(prepared["useWorktree"], json!(true));
+        let wt_path = prepared["worktreePath"]
+            .as_str()
+            .expect("worktreePath string");
+        assert!(Path::new(wt_path).is_dir());
+        assert!(prepared["worktreeBranch"]
+            .as_str()
+            .is_some_and(|branch| !branch.is_empty()));
+        assert_eq!(
+            fs::canonicalize(prepared["cwd"].as_str().unwrap()).unwrap(),
+            fs::canonicalize(&repo).unwrap()
+        );
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn agy_worktree_cleanup_fallback_removes_orphaned_dir_even_when_sidecar_returns_true() {
+        let root = temp_data_dir("agy-wt-orphan-cleanup");
+        let profiles = root.join("profiles");
+        fs::create_dir_all(&profiles).unwrap();
+        let profile = crate::commands::profile::default_entry();
+        fs::write(
+            profiles.join("index.json"),
+            json!({ "profiles": [profile], "activeProfileIds": ["default"] }).to_string(),
+        )
+        .unwrap();
+
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        assert!(Command::new("git")
+            .args(["init"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let _ = Command::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(&repo)
+            .status();
+        let _ = Command::new("git")
+            .args(["config", "user.name", "Test User"])
+            .current_dir(&repo)
+            .status();
+        assert!(Command::new("git")
+            .args(["commit", "--allow-empty", "-m", "init"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+
+        let worktree_state = worktree_cmd::WorktreeState::default();
+        let mut host = crate::host_context::HeadlessHost::new(
+            Some(root.clone()),
+            Arc::new(|_, _| {}),
+        );
+        host.manage(notification_cmd::AgentNotificationState::default());
+        host.manage(worktree_state.clone());
+        host.manage(crate::event_hub::RuntimeEventHubState::default());
+        let app = HostContext::from_headless(Arc::new(host));
+
+        let prepared = prepare_worktree_options_sync(
+            &worktree_state,
+            "agy-wt-orphan".into(),
+            Some(json!({
+                "profileId": "default",
+                "agentPreset": "agy-agent-worktree",
+                "cwd": repo.to_string_lossy().to_string(),
+            })),
+        )
+        .unwrap()
+        .unwrap();
+        let wt_path = prepared["worktreePath"].as_str().unwrap().to_string();
+        let wt_branch = prepared["worktreeBranch"].as_str().unwrap().to_string();
+        let orig_cwd = prepared["cwd"].as_str().unwrap().to_string();
+        assert!(Path::new(&wt_path).is_dir());
+
+        notification_cmd::register_remote_agent_session_from_options(
+            &app,
+            "agy-wt-orphan",
+            Some(&prepared),
+        )
+        .unwrap();
+        let pre_cleanup_snapshot =
+            notification_cmd::get_agent_session_snapshot(&app, "agy-wt-orphan");
+        assert!(pre_cleanup_snapshot
+            .as_ref()
+            .is_some_and(|s| s.worktree_path.is_some()));
+
+        // Simulate sidecar returning `true` without deleting disk worktree (e.g. after restart)
+        // while still emitting `claude:worktree-info: null` to clear live session metadata.
+        notification_cmd::update_agent_session_worktree_from_event(
+            &app,
+            "claude:worktree-info",
+            &json!({ "sessionId": "agy-wt-orphan", "payload": Value::Null }),
+        );
+        assert!(Path::new(&wt_path).is_dir());
+
+        let cleaned = finish_agy_worktree_cleanup_sync(
+            &app,
+            "agy-wt-orphan",
+            true,
+            pre_cleanup_snapshot.as_ref(),
+            true,
+        );
+        assert!(cleaned);
+        assert!(!Path::new(&wt_path).exists());
+        assert!(!Command::new("git")
+            .args(["rev-parse", "--verify", &wt_branch])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            bat_git::worktree::worktree_status_native(&worktree_state, "agy-wt-orphan".into()),
+            Value::Null
+        );
+        let after = notification_cmd::get_agent_session_snapshot(&app, "agy-wt-orphan").unwrap();
+        assert!(after.worktree_path.is_none());
+        assert!(after.worktree_branch.is_none());
+        assert_eq!(after.cwd, orig_cwd);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn agy_worktree_cleanup_cleans_via_worktree_state_after_stop_session_unregisters() {
+        let root = temp_data_dir("agy-wt-stop-cleanup");
+        let profiles = root.join("profiles");
+        fs::create_dir_all(&profiles).unwrap();
+        let profile = crate::commands::profile::default_entry();
+        fs::write(
+            profiles.join("index.json"),
+            json!({ "profiles": [profile], "activeProfileIds": ["default"] }).to_string(),
+        )
+        .unwrap();
+
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        assert!(Command::new("git")
+            .args(["init"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let _ = Command::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(&repo)
+            .status();
+        let _ = Command::new("git")
+            .args(["config", "user.name", "Test User"])
+            .current_dir(&repo)
+            .status();
+        assert!(Command::new("git")
+            .args(["commit", "--allow-empty", "-m", "init"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+
+        let worktree_state = worktree_cmd::WorktreeState::default();
+        let mut host = crate::host_context::HeadlessHost::new(
+            Some(root.clone()),
+            Arc::new(|_, _| {}),
+        );
+        host.manage(notification_cmd::AgentNotificationState::default());
+        host.manage(worktree_state.clone());
+        host.manage(crate::event_hub::RuntimeEventHubState::default());
+        let app = HostContext::from_headless(Arc::new(host));
+
+        let prepared = prepare_worktree_options_sync(
+            &worktree_state,
+            "agy-wt-stopped".into(),
+            Some(json!({
+                "profileId": "default",
+                "agentPreset": "agy-agent-worktree",
+                "cwd": repo.to_string_lossy().to_string(),
+            })),
+        )
+        .unwrap()
+        .unwrap();
+        let wt_path = prepared["worktreePath"].as_str().unwrap().to_string();
+        let wt_branch = prepared["worktreeBranch"].as_str().unwrap().to_string();
+
+        notification_cmd::register_remote_agent_session_from_options(
+            &app,
+            "agy-wt-stopped",
+            Some(&prepared),
+        )
+        .unwrap();
+        // Simulate claude_stop_session unregistering AgentNotificationSession before cleanup.
+        notification_cmd::unregister_agent_session(&app, "agy-wt-stopped");
+        assert!(notification_cmd::get_agent_session_snapshot(&app, "agy-wt-stopped").is_none());
+
+        let cleaned = finish_agy_worktree_cleanup_sync(&app, "agy-wt-stopped", true, None, false);
+        assert!(cleaned);
+        assert!(!Path::new(&wt_path).exists());
+        assert!(!Command::new("git")
+            .args(["rev-parse", "--verify", &wt_branch])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            bat_git::worktree::worktree_status_native(&worktree_state, "agy-wt-stopped".into()),
+            Value::Null
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
