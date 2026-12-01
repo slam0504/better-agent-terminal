@@ -9,7 +9,7 @@ import { homedir, platform } from 'node:os'
 import { join, basename } from 'node:path'
 
 import { registerHandler, sendEvent } from '../lib/protocol.mjs'
-import { loadAnthropicSdk } from '../lib/sdk-loader.mjs'
+import { loadAnthropicSdk, oneShotQueryEnv } from '../lib/sdk-loader.mjs'
 import { sessions, buildSessionMeta } from '../lib/state.mjs'
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_BUILTIN_DEDUP_KEYS } from '../lib/models.mjs'
 import { scanSkills } from '../lib/skills.mjs'
@@ -311,7 +311,7 @@ registerHandler('claude.getSupportedModels', async (params) => {
       const sdk = await loadAnthropicSdk()
       if (!sdk) return builtins
       const dedupKeys = new Set(CLAUDE_BUILTIN_DEDUP_KEYS)
-      const instance = sdk.query({ prompt: '', options: { cwd: '/' } })
+      const instance = sdk.query({ prompt: '', options: { cwd: '/', env: oneShotQueryEnv() } })
       const sdkModels = await instance.supportedModels()
       const sdkFiltered = (Array.isArray(sdkModels) ? sdkModels : [])
         .filter(m => m && typeof m.value === 'string'
