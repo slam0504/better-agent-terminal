@@ -1,8 +1,9 @@
 // Lifecycle tests for BAT_AGENT_SESSION_ID in the Claude SDK child environment.
 //
 // T2: every query created on a terminal lifecycle path (resume, reload,
-//     `/clear`, collision repair, interleaved sessions) carries this terminal's
-//     ID in options.env.
+//     `/clear`, a replacement terminal ID, interleaved sessions) carries this
+//     terminal's ID in options.env. The collision repair itself (renderer
+//     store) is not covered here; see tests/workspace-sdk-session-owner.test.ts.
 // T3: one-shot queries that belong to no terminal (claude.forkSession,
 //     claude.getSupportedModels) must NOT pass BAT_AGENT_SESSION_ID on, even
 //     when the sidecar's own environment holds a stale value.
@@ -242,7 +243,11 @@ testCase('T2 /clear: query after resetSession + start carries the same terminal 
   })
 })
 
-testCase('T2 collision repair: new terminal ID is used after the old ID was sent', async () => {
+// This only checks the sidecar side: a session started under a replacement ID
+// carries the new ID, not the old one. The actual collision repair lives in
+// renderer/src/stores/workspace-store.ts (repairTerminalIdentityCollision, :332)
+// and is covered by tests/workspace-sdk-session-owner.test.ts.
+testCase('T2 replacement terminal ID: query env carries the new ID, not the old one', async () => {
   const sdk = fakeSdk()
   await withSdk(sdk, async () => {
     const oldId = 'lifecycle-collision-old'
@@ -254,6 +259,50 @@ testCase('T2 collision repair: new terminal ID is used after the old ID was sent
     identityEquals(oldQuery, oldId, 'query with the old ID')
     identityEquals(newQuery, newId, 'query with the new ID')
     identityNotEquals(newQuery, oldId, 'query with the new ID')
+  })
+})
+
+// Sessions are keyed by terminal ID: stopping the replacement ID must not touch
+// the original ID's session record, live query or abort controller; the
+// original then accepts another message on the SAME live query (no new query),
+// and a later reload still builds its env from the original ID.
+// Note: failures here are target-behaviour failures (the original runtime was
+// disturbed), not environment problems. They keep the SETUP prefix only because
+// this file classifies every non-env-identity assertion as SETUP (see header).
+testCase('T2 replacement ID: stopping the replacement leaves the original session and live query untouched', async () => {
+  const sdk = fakeSdk()
+  await withSdk(sdk, async () => {
+    const oldId = 'lifecycle-stop-old'
+    const newId = 'lifecycle-stop-new'
+    await start(oldId)
+    await sendOne(sdk, oldId)
+    await start(newId)
+    await sendOne(sdk, newId)
+    const oldSession = sessions.get(oldId)
+    const oldLive = oldSession?.liveQuery
+    const oldController = oldSession?.abortController
+    setup(oldSession && oldLive && oldController, 'precondition: the original session should hold a live query and abort controller')
+    setup(!oldLive.isClosed && !oldController.signal.aborted, 'precondition: the original live query should be open and its controller not aborted')
+    const callsBeforeStop = sdk.calls.length
+    const stop = await rpc('claude.stopSession', { sessionId: newId })
+    setup(stop.error === undefined, `stopSession(${newId}) RPC error: ${JSON.stringify(stop.error)}`)
+    setup(stop.result?.existed === true, `stopSession(${newId}) should report existed=true, got ${JSON.stringify(stop.result)}`)
+    setup(!sessions.has(newId), 'the stopped replacement session should be gone')
+    // The original runtime must be unaffected BEFORE anything rebuilds it.
+    setup(sessions.get(oldId) === oldSession, 'the original session record must be the same object after stopping the replacement')
+    setup(oldSession.liveQuery === oldLive, 'stopping the replacement must not detach the original live query')
+    setup(!oldLive.isClosed, 'stopping the replacement must not close the original live query')
+    setup(!oldController.signal.aborted && oldSession.abortController === oldController, 'stopping the replacement must not abort the original abort controller')
+    // A second send reuses the existing live query: it must be accepted without creating a query.
+    const reply = await rpc('claude.sendMessage', { sessionId: oldId, prompt: 'hello again', suppressUserEcho: true })
+    setup(reply.error === undefined, `sendMessage(${oldId}) after stopping the replacement RPC error: ${JSON.stringify(reply.error)}`)
+    setup(reply.result?.accepted === true, `sendMessage(${oldId}) after stopping the replacement not accepted: ${JSON.stringify(reply.result)}`)
+    setup(sdk.calls.length === callsBeforeStop, `sendMessage(${oldId}) should reuse the live query, but created ${sdk.calls.length - callsBeforeStop} new query`)
+    setup(sessions.get(oldId)?.liveQuery === oldLive && !oldLive.isClosed, 'the original live query should still be the open one after the second send')
+    // Only now rebuild: the new query is created from the surviving session record.
+    const rebuilt = await reloadOne(sdk, oldId)
+    identityEquals(rebuilt, oldId, 'query rebuilt from the original session after the replacement was stopped')
+    identityNotEquals(rebuilt, newId, 'query rebuilt from the original session')
   })
 })
 

@@ -2,10 +2,17 @@ import * as assert from 'node:assert/strict'
 
 type TauriInvoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 
+// Every workspace_save payload, so the repair case can assert that the repair
+// itself triggers exactly one save and what that save wrote.
+const savedPayloads: string[] = []
+
 ;(globalThis as { window?: unknown }).window = {
   __TAURI_INTERNALS__: {
-    invoke: (async <T>(cmd: string) => {
-      if (cmd === 'workspace_save') return true as T
+    invoke: (async <T>(cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'workspace_save') {
+        savedPayloads.push(args?.data as string)
+        return true as T
+      }
       if (cmd === 'app_set_dock_badge') return undefined as T
       throw new Error(`unexpected invoke: ${cmd}`)
     }) satisfies TauriInvoke,
@@ -131,6 +138,25 @@ async function main() {
   assert.equal(workspaceStore.getState().terminals.find(t => t.id === 'codex-1')?.sdkSessionId, undefined)
   assert.equal(workspaceStore.getState().terminals.find(t => t.id === 'codex-1')?.agentParams?.effortLevel, 'xhigh')
 
+  // save() coalesces: while a save is queued (_savePending) a new save() call
+  // returns immediately and the queued one serializes the latest state when it
+  // runs. Earlier steps in this test leave such saves behind, so counting
+  // workspace_save calls would not prove that repair itself saves. We therefore
+  // drain every in-flight save before and after repair. This depends on the
+  // private fields _savePromise/_savePending; update it if save() is refactored.
+  const saveInternals = workspaceStore as unknown as { _savePromise: Promise<void>; _savePending: boolean }
+  const drainSaves = async () => {
+    for (;;) {
+      const current = saveInternals._savePromise
+      await current
+      if (saveInternals._savePromise === current && saveInternals._savePending === false) return
+    }
+  }
+  await drainSaves()
+  const savesBeforeRepair = savedPayloads.length
+  const stateBeforeRepair = workspaceStore.getState()
+  const terminalCountBeforeRepair = stateBeforeRepair.terminals.length
+
   const replacementId = workspaceStore.repairTerminalIdentityCollision('claude-2')
   assert.ok(replacementId && replacementId !== 'claude-2')
   const repairedState = workspaceStore.getState()
@@ -147,6 +173,44 @@ async function main() {
   assert.equal(repairedState.workspaces[0].focusedTerminalId, replacementId)
   assert.equal(repairedState.workspaces[0].lastSdkSessionId, undefined)
   assert.ok(repairedState.terminals.some(t => t.id === 'claude-1'), 'the original owner must remain unchanged')
+  assert.equal(repairedState.terminals.some(t => t.id === 'claude-2'), false, 'the old terminal ID must be gone')
+  assert.equal(repairedState.terminals.length, terminalCountBeforeRepair, 'repair must replace, not add or drop, a terminal')
+  for (const before of stateBeforeRepair.terminals) {
+    if (before.id === 'claude-2') continue
+    assert.equal(
+      repairedState.terminals.find(t => t.id === before.id),
+      before,
+      `terminal ${before.id} must be the same object after repair`,
+    )
+  }
+
+  await drainSaves()
+  assert.equal(
+    savedPayloads.length,
+    savesBeforeRepair + 1,
+    'repair itself must trigger exactly one workspace_save',
+  )
+  const savedByRepair = JSON.parse(savedPayloads[savesBeforeRepair]) as {
+    terminals: Array<{ id: string; [key: string]: unknown }>
+  }
+  assert.equal(savedByRepair.terminals.some(t => t.id === 'claude-2'), false, 'saved data must not contain the old ID')
+  assert.ok(savedByRepair.terminals.some(t => t.id === replacementId), 'saved data must contain the replacement ID')
+  assert.equal(savedByRepair.terminals.length, terminalCountBeforeRepair, 'saved terminal count must match the pre-repair count')
+  // serializeData() does not persist scrollbackBuffer, so drop it from the expectation.
+  const { scrollbackBuffer: _scrollback, ...claude1BeforeRepair } = stateBeforeRepair.terminals.find(t => t.id === 'claude-1')!
+  assert.deepEqual(
+    savedByRepair.terminals.find(t => t.id === 'claude-1'),
+    JSON.parse(JSON.stringify(claude1BeforeRepair)),
+    'saved claude-1 must be unchanged',
+  )
+
+  // Repairing an ID that no longer exists is a no-op: no state change, no save.
+  await drainSaves()
+  const savesBeforeNoop = savedPayloads.length
+  assert.equal(workspaceStore.repairTerminalIdentityCollision('claude-2'), undefined)
+  assert.equal(workspaceStore.getState(), repairedState, 'repairing a missing ID must not change state')
+  await drainSaves()
+  assert.equal(savedPayloads.length, savesBeforeNoop, 'repairing a missing ID must not save')
 
   console.log('workspace sdk session owner: passed')
 }
