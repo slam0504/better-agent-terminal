@@ -338,11 +338,12 @@ pending ──confirm──▶ confirmed ──（以原成員 key rebind）─�
 
 ### 7. 身分交接與 Codex config 合併
 
-1. 為每個 session 的 Mailroom MCP bridge 注入 `BAT_AGENT_SESSION_ID`，值為該 terminal ID。bridge 在註冊時自動帶入 `bat.session_id`，不把程序共用環境當成單一 session 身分。
+1. 為每個 session 的 Mailroom MCP bridge 注入 `BAT_AGENT_SESSION_ID`，值為該 terminal ID。bridge 在註冊時自動帶入 `bat.session_id`，不把程序共用環境當成單一 session 身分。Claude Code 的 SessionStart hook 也是 `BAT_AGENT_SESSION_ID` 的使用端。
 2. Claude 使用該次 SDK query 的 `queryOptions.env`；Codex 使用該 thread 的 `config.mcp_servers` entry env。Phase 0 已確認兩種傳遞能力，但尚未完成 BAT 的產品接線。
-3. 注入必須涵蓋 **start、resume、reload、replacement thread、collision repair 後的新 session**，並保留原本需要的 resume／thread 設定。不能只修改首次 start 或依賴 reload 專用程序。
+3. 注入必須涵蓋 **start、resume、reload、`/clear`（reset 後的 start）、replacement thread、collision repair 後的新 session**，並保留原本需要的 resume／thread 設定。不能只修改首次 start 或依賴 reload 專用程序。S2 run2 已在單一 profile、單一 window、兩個 terminal 的條件下觀測 `/clear` 路徑通過。
 4. `recover_session` 繼續依 terminal ID 查回 key；bridge 能取得注入值時使用該值。相同 terminal ID 的 BAT 重啟不要求 rebind；collision repair 會清掉舊 conversation handles，取得新 ID 後要以原成員 key rebind，重新走 pending／confirmed，不能假設存在 host rekey 事件。
 5. 找不到可辨識的 Mailroom MCP entry，或 bridge 未取得正確 ID 時，要明確回報未完成自動身分注入；不得宣稱隔離已成立。仍可由持有 key 的 agent 明確提供正確 terminal ID 來 rebind，但本機確認不可省略。
+6. 不屬於 terminal 對話的一次性 query（`forkSession`、`getSupportedModels`）不帶 `BAT_AGENT_SESSION_ID`；下游（hook、MCP bridge）依此不注入、不註冊（屬下游契約，不由 BAT 端測試驗證）。
 
 **Codex config 合併規則（Phase 2／3 共用契約）**：
 - `codex_app_server.rs:753` 現有的整體 config 指派必須改成欄位合併；所有建立／恢復 thread 的呼叫端都使用同一規則，不改 renderer 的既有 IPC 契約。
@@ -440,7 +441,7 @@ pending ──confirm──▶ confirmed ──（以原成員 key rebind）─�
 | sidecar 測試 | `pnpm run test:sidecar` | `requireIdle` 為 true 時，以下每一種狀態都回傳 `busy`、不排隊，並且沒有 user echo、沒有寫入去重紀錄：串流中、有佇列、有待處理的權限或問題、resting。另外：resting 狀態不會被清除；超過 `notAfter` 時回傳 `expired`；已接受的 `clientMessageId` 重新呼叫時，回傳 `duplicate` 而不是 `busy`；`duplicate` 加 `pending`，以及原本那次被拒絕的情況，都對應到 `unknown`；預設呼叫的行為不變（回歸測試）。 |
 | Rust 單元測試 | `#[cfg(test)]`，使用假的 Mailroom HTTP 與假的 router | Codex `require_idle` 遇到 active turn 或 resting 時，不取代回合，`is_resting` 也不變。在等待 `turn_operation_lock` 期間超過 `notAfter` 時，回傳 `expired`。各種回傳都對應到正確的 outcome。收到 instance_superseded 後不再輪詢、確認或建立 claim／呼叫 runtime，也不重新註冊；已建立 claim 的結果回報與同內容重試仍執行至 report_deadline，未呼叫的回 released／not_invoked，不能漏掉收尾。第二個程序拿不到鎖時，狀態為 `host_in_use`，也不註冊；憑證被複製到不同路徑時，兩個程序仍然對應到同一個鎖檔。模組停用或憑證輪替後，鎖仍然持有。鎖檔被替換時，狀態為 `lock_replaced`，並停止投遞。`host_id` 格式不符時拒絕。未啟用時不連線。透過新的內部 router 介面在 desktop／headless 取得 runtime，保留本機綁定核對；無法核對 terminal 時不確認、不 claim。Codex config 合併須同時保留 model_context_window 與每個 thread 的 Mailroom MCP env，並保留其他設定與其他 MCP entry；反向合併順序與兩個共用 session 也須驗證。 |
 | 競態測試 | 讓模組送出與使用者送出交錯（sidecar 用同步排程，Rust 用執行緒） | 只要使用者的回合先取得臨界區，Mailroom 送出就回傳 `busy`。 |
-| 身分交接測試 | BAT runtime／bridge 測試，使用明確的測試注入點 | start、resume、reload、replacement thread、collision repair 後的新 session 都注入正確 ID；兩個 Claude 與兩個共用 Codex session 的 bridge ID 不混用。持 key rebind 保留成員身分並重新確認；無 key 時回 liveness_unknown。測試注入點的成功不能替代產品路徑驗收。 |
+| 身分交接測試 | BAT runtime／bridge 測試，使用明確的測試注入點 | start、resume、reload、`/clear` 後的 start、replacement thread、collision repair 後的新 session 都注入正確 ID；一次性 query（`forkSession`、`getSupportedModels`）不帶身分；兩個 Claude 與兩個共用 Codex session 的 bridge ID 不混用。持 key rebind 保留成員身分並重新確認；無 key 時回 liveness_unknown。測試注入點的成功不能替代產品路徑驗收。 |
 | 既有測試 | 上游規範列出的全部指令 | 不退步。 |
 | 實機驗證 | 測試用 Mailroom 實例（另外的 state dir 與 port）加上本機 BAT dev build | Claude 與 Codex 各收到一則通知，處理後 ack。Codex 忙碌時，通知延後到回合結束才送。BAT 重啟後，以相同 terminal ID／保存的 sdkSessionId 接回真實對話，bridge 讀到正確 ID，綁定不要求 reconnect，已通知而未 ack 的信不因重啟重送；進行中的原通知仍可依原授權 ack。另測以原 key 換 terminal 後走 pending／confirmed，以及新模式無 key reconnect 固定回 liveness_unknown。每份結果記錄平台、BAT commit、desktop／headless 與 runtime 路徑；Linux 尚未驗證，必須另取得其結果才能宣告 Linux 支援已驗收。 |
 

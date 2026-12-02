@@ -1007,8 +1007,14 @@ async function buildQueryOptions(s, sessionId, prompt, fastModeSnapshot) {
   const installedPlugins = await loadInstalledPlugins()
   if (installedPlugins.length > 0) queryOptions.plugins = installedPlugins
   queryOptions.canUseTool = (toolName, input, opts) => buildCanUseTool(s, sessionId, toolName, input, opts)
-  if (s.autoCompactWindow) {
-    queryOptions.env = { ...process.env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(s.autoCompactWindow) }
+  // BAT_AGENT_SESSION_ID tells the spawned CLI (its hooks and MCP servers)
+  // which BAT terminal it belongs to. It is the terminal ID, not the SDK
+  // session ID that `/clear` resets, and it is set last so a stale value
+  // inherited from the sidecar's own environment cannot win.
+  queryOptions.env = {
+    ...process.env,
+    ...(s.autoCompactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(s.autoCompactWindow) } : {}),
+    BAT_AGENT_SESSION_ID: sessionId,
   }
   if (s.sdkSessionId) {
     queryOptions.resume = s.sdkSessionId
