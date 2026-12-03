@@ -1,0 +1,258 @@
+
+> better-agent-terminal@0.0.1-dev test:tauri-rust /Users/eason/playground/external/better-agent-terminal-p1
+> cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib
+
+   Compiling serde_core v1.0.228
+   Compiling siphasher v1.0.3
+   Compiling zerofrom v0.1.7
+   Compiling thiserror v1.0.69
+   Compiling winnow v1.0.2
+   Compiling toml_writer v1.1.1+spec-1.1.0
+   Compiling thiserror v2.0.18
+   Compiling byteorder v1.5.0
+   Compiling typeid v1.0.3
+   Compiling aho-corasick v1.1.4
+   Compiling yoke v0.8.2
+   Compiling unic-common v0.9.0
+   Compiling unic-char-range v0.9.0
+   Compiling regex-syntax v0.8.10
+   Compiling phf_shared v0.13.1
+   Compiling fnv v1.0.7
+   Compiling unic-char-property v0.9.0
+   Compiling unic-ucd-version v0.9.0
+   Compiling equivalent v1.0.2
+   Compiling zerovec v0.11.6
+   Compiling toml_parser v1.1.2+spec-1.1.0
+   Compiling zerotrie v0.2.4
+   Compiling hashbrown v0.17.0
+   Compiling alloc-no-stdlib v2.0.4
+   Compiling unic-ucd-ident v0.9.0
+   Compiling phf_generator v0.13.1
+   Compiling alloc-stdlib v0.2.2
+   Compiling phf_codegen v0.13.1
+   Compiling string_cache_codegen v0.6.1
+   Compiling serde_spanned v1.1.1
+   Compiling phf_macros v0.13.1
+   Compiling quick-xml v0.39.4
+   Compiling string_cache v0.9.0
+   Compiling tinystr v0.8.3
+   Compiling potential_utf v0.1.5
+   Compiling indexmap v2.14.0
+   Compiling brotli-decompressor v5.0.0
+   Compiling icu_collections v2.2.0
+   Compiling icu_locale_core v2.2.0
+   Compiling web_atoms v0.2.4
+   Compiling phf v0.13.1
+   Compiling getrandom v0.4.2
+   Compiling semver v1.0.28
+   Compiling regex-automata v0.4.14
+   Compiling dunce v1.0.5
+   Compiling icu_provider v2.2.0
+   Compiling bitflags v2.11.1
+   Compiling serde v1.0.228
+   Compiling serde_json v1.0.149
+   Compiling ctor v0.8.0
+   Compiling icu_properties v2.2.0
+   Compiling icu_normalizer v2.2.0
+   Compiling uuid v1.23.1
+   Compiling brotli v8.0.2
+   Compiling selectors v0.36.1
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling glob v0.3.3
+   Compiling toml v1.1.2+spec-1.1.0
+   Compiling cssparser v0.36.0
+   Compiling swift-rs v1.0.7
+   Compiling deranged v0.5.8
+   Compiling idna_adapter v1.2.2
+   Compiling markup5ever v0.38.0
+   Compiling cfb v0.7.3
+   Compiling regex v1.12.3
+   Compiling idna v1.1.0
+   Compiling html5ever v0.38.0
+   Compiling url v2.5.8
+   Compiling time v0.3.47
+   Compiling erased-serde v0.4.10
+   Compiling jsonptr v0.6.3
+   Compiling dom_query v0.27.0
+   Compiling schemars v0.8.22
+   Compiling cargo_metadata v0.19.2
+   Compiling serde-untagged v0.1.9
+   Compiling json-patch v3.0.1
+   Compiling urlpattern v0.3.0
+   Compiling infer v0.19.0
+   Compiling serde_with v3.19.0
+   Compiling plist v1.9.0
+   Compiling objc2-exception-helper v0.1.1
+   Compiling objc2-encode v4.1.0
+   Compiling option-ext v0.2.0
+   Compiling objc2 v0.6.4
+   Compiling rustc_version v0.4.1
+   Compiling security-framework-sys v2.17.0
+   Compiling toml v0.9.12+spec-1.1.0
+   Compiling dirs-sys v0.5.0
+   Compiling heck v0.5.0
+   Compiling embed-resource v3.0.9
+   Compiling security-framework v3.7.0
+   Compiling dirs v6.0.0
+   Compiling tokio v1.52.3
+   Compiling tauri-winres v0.3.6
+   Compiling time-macros v0.2.27
+   Compiling tauri-utils v2.9.1
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling cargo_toml v0.22.3
+   Compiling apple-native-keyring-store v1.0.0
+   Compiling bat-host-support v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-host-support)
+   Compiling raw-window-handle v0.6.2
+   Compiling dpi v0.1.2
+   Compiling futures-sink v0.3.32
+   Compiling crossbeam-utils v0.8.21
+   Compiling objc2-foundation v0.3.2
+   Compiling objc2-core-graphics v0.3.2
+   Compiling crypto-common v0.1.7
+   Compiling foreign-types-shared v0.3.1
+   Compiling foreign-types v0.5.0
+   Compiling digest v0.10.7
+   Compiling cookie v0.18.1
+   Compiling crossbeam-channel v0.5.15
+   Compiling dispatch2 v0.3.1
+   Compiling png v0.17.16
+   Compiling png v0.18.1
+   Compiling core-graphics-types v0.2.0
+   Compiling cpufeatures v0.2.17
+   Compiling zerocopy v0.8.48
+   Compiling sha2 v0.10.9
+   Compiling ico v0.5.0
+   Compiling core-graphics v0.25.0
+   Compiling unicode-segmentation v1.13.2
+   Compiling futures-util v0.3.32
+   Compiling keyboard-types v0.7.0
+   Compiling serialize-to-javascript v0.1.2
+   Compiling tracing v0.1.44
+   Compiling futures-channel v0.3.32
+   Compiling embed_plist v1.2.2
+   Compiling mime v0.3.17
+   Compiling hyper v1.9.0
+   Compiling tokio-rustls v0.26.4
+   Compiling errno v0.3.14
+   Compiling zune-core v0.5.1
+   Compiling rustix v1.1.4
+   Compiling weezl v0.1.12
+   Compiling zune-jpeg v0.5.15
+   Compiling quick-error v2.0.1
+   Compiling fax v0.2.7
+   Compiling serde_urlencoded v0.7.1
+   Compiling notify-types v2.1.0
+   Compiling filedescriptor v0.8.3
+   Compiling xattr v1.6.1
+   Compiling rustls-platform-verifier v0.7.0
+   Compiling notify v8.2.0
+   Compiling portable-pty v0.8.1
+   Compiling tokio-util v0.7.18
+   Compiling tauri-plugin v2.6.1
+   Compiling tauri-build v2.6.1
+   Compiling tauri-codegen v2.6.1
+   Compiling tower v0.5.3
+   Compiling hyper-util v0.1.20
+   Compiling ppv-lite86 v0.2.21
+   Compiling tower-http v0.6.10
+   Compiling half v2.7.1
+   Compiling rand_chacha v0.9.0
+   Compiling tiff v0.11.3
+   Compiling rand v0.9.4
+   Compiling bat-app-storage v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-app-storage)
+   Compiling filetime v0.2.29
+   Compiling hyper-rustls v0.27.9
+   Compiling pathdiff v0.2.3
+   Compiling fastrand v2.4.1
+   Compiling reqwest v0.12.28
+   Compiling tempfile v3.27.0
+   Compiling reqwest v0.13.3
+   Compiling open v5.3.4
+   Compiling tar v0.4.46
+   Compiling yasna v0.6.0
+   Compiling image v0.25.10
+   Compiling minisign-verify v0.2.5
+   Compiling tungstenite v0.29.0
+   Compiling rcgen v0.14.8
+   Compiling bat-runtime v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-runtime)
+   Compiling bat-pty v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-pty)
+   Compiling bat-filesystem v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-filesystem)
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> crates/bat-filesystem/src/lib.rs:102:10
+    |
+102 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+102 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+102 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+   Compiling bat-accounts v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-accounts)
+   Compiling bat-git v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-git)
+warning: function `home_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:162:4
+    |
+162 | fn home_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `claude_config_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:172:4
+    |
+172 | fn claude_config_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^^^^^^^^^^
+
+   Compiling bat-agent-bridge v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-agent-bridge)
+warning: `bat-filesystem` (lib) generated 1 warning (run `cargo fix --lib -p bat-filesystem` to apply 1 suggestion)
+   Compiling objc2-app-kit v0.3.2
+   Compiling tauri v2.11.1
+   Compiling tauri-macros v2.6.1
+   Compiling tauri-plugin-fs v2.5.1
+warning: `bat-accounts` (lib) generated 2 warnings
+   Compiling tauri-plugin-opener v2.5.4
+   Compiling tauri-plugin-updater v2.10.1
+   Compiling tauri-plugin-clipboard-manager v2.3.2
+   Compiling tauri-plugin-dialog v2.7.1
+   Compiling tauri-plugin-notification v2.4.0
+   Compiling mac-notification-sys v0.6.15
+   Compiling better-agent-terminal v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri)
+   Compiling bat-remote-protocol v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/crates/bat-remote-protocol)
+   Compiling notify-rust v4.18.0
+warning: `bat-accounts` (lib test) generated 2 warnings (2 duplicates)
+error: failed to run custom build command for `better-agent-terminal v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri)`
+
+Caused by:
+  process didn't exit successfully: `/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/target/debug/build/better-agent-terminal-3085be5e9f7fdfd7/build-script-build` (exit status: 101)
+  --- stdout
+  cargo:rerun-if-changed=/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/tauri.conf.json
+  cargo:rustc-env=BAT_APP_VERSION=0.0.1-dev
+  cargo:rerun-if-env-changed=TAURI_CONFIG
+  cargo:rustc-check-cfg=cfg(desktop)
+  cargo:rustc-cfg=desktop
+  cargo:rustc-check-cfg=cfg(mobile)
+  cargo:rerun-if-changed=/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/tauri.conf.json
+  cargo:rustc-env=TAURI_ANDROID_PACKAGE_NAME_APP_NAME=better_agent_terminal
+  cargo:rustc-env=TAURI_ANDROID_PACKAGE_NAME_PREFIX=org_tonyq
+  cargo:rustc-check-cfg=cfg(dev)
+  cargo:rustc-cfg=dev
+  cargo:PERMISSION_FILES_PATH=/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/target/debug/build/better-agent-terminal-0cf119d6b4b8c82a/out/app-manifest/__app__-permission-files
+  cargo:rerun-if-changed=capabilities
+  cargo:rerun-if-env-changed=REMOVE_UNUSED_COMMANDS
+  cargo:rustc-env=TAURI_ENV_TARGET_TRIPLE=aarch64-apple-darwin
+  cargo:rerun-if-changed=target/bundle-mode.txt
+
+  --- stderr
+
+  thread 'main' (14188746) panicked at build.rs:24:44:
+  failed to run Tauri build script: resource path `../node-sidecar/dist/server.mjs` doesn't exist
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+warning: build failed, waiting for other jobs to finish...
+warning: `bat-filesystem` (lib test) generated 1 warning (1 duplicate)
+ ELIFECYCLE  Command failed with exit code 101.
+ WARN   Local package.json exists, but node_modules missing, did you mean to install?
+exit code: 101

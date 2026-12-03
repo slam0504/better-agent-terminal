@@ -1,0 +1,61 @@
+
+> better-agent-terminal@0.0.1-dev check:tauri-rust /Users/eason/playground/external/better-agent-terminal-p1
+> cd src-tauri && cargo check --workspace --quiet
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> crates/bat-filesystem/src/lib.rs:102:10
+    |
+102 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+102 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+102 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: function `home_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:162:4
+    |
+162 | fn home_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `claude_config_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:172:4
+    |
+172 | fn claude_config_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^^^^^^^^^^
+
+error: failed to run custom build command for `better-agent-terminal v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p1/src-tauri)`
+
+Caused by:
+  process didn't exit successfully: `/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/target/debug/build/better-agent-terminal-ba6b4fb462034aca/build-script-build` (exit status: 101)
+  --- stdout
+  cargo:rerun-if-changed=/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/tauri.conf.json
+  cargo:rustc-env=BAT_APP_VERSION=0.0.1-dev
+  cargo:rerun-if-env-changed=TAURI_CONFIG
+  cargo:rustc-check-cfg=cfg(desktop)
+  cargo:rustc-cfg=desktop
+  cargo:rustc-check-cfg=cfg(mobile)
+  cargo:rerun-if-changed=/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/tauri.conf.json
+  cargo:rustc-env=TAURI_ANDROID_PACKAGE_NAME_APP_NAME=better_agent_terminal
+  cargo:rustc-env=TAURI_ANDROID_PACKAGE_NAME_PREFIX=org_tonyq
+  cargo:rustc-check-cfg=cfg(dev)
+  cargo:rustc-cfg=dev
+  cargo:PERMISSION_FILES_PATH=/Users/eason/playground/external/better-agent-terminal-p1/src-tauri/target/debug/build/better-agent-terminal-b6063358028be8aa/out/app-manifest/__app__-permission-files
+  cargo:rerun-if-changed=capabilities
+  cargo:rerun-if-env-changed=REMOVE_UNUSED_COMMANDS
+  cargo:rustc-env=TAURI_ENV_TARGET_TRIPLE=aarch64-apple-darwin
+  cargo:rerun-if-changed=target/bundle-mode.txt
+
+  --- stderr
+
+  thread 'main' (14182994) panicked at build.rs:24:44:
+  failed to run Tauri build script: resource path `../node-sidecar/dist/server.mjs` doesn't exist
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ ELIFECYCLE  Command failed with exit code 101.
+ WARN   Local package.json exists, but node_modules missing, did you mean to install?
+exit code: 101
