@@ -1,0 +1,3722 @@
+Reading additional input from stdin...
+OpenAI Codex v0.169.0
+--------
+workdir: /Users/eason/playground/external/better-agent-terminal-p2
+model: gpt-6.1-sol
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a23b3b-4db4-7ab3-bb6e-b82ef712547c
+--------
+user
+使用 $git-branch-workflow 擔任審查者。審查 agents-scan-test-p2 第 2 輪：基準 SHA 7ad8e0d6f4032285dc570296cb4b453d1c109615（feat/agents-scan-test 頂端；p2 自 agents-scan-test-base-v1 929c6468413397bc532433c6f4e6e393d578a3df 建立，階段 diff 看 929c646..c78120d，規格見 7ad8e0d 中規劃書「增補 v2」），受審 SHA c78120d5f311cadd9862d9d3e6cb35e4404cf03a，交接紀錄 /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/handoff-p2.md，第 1 輪審查紀錄 /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/review-p2-r1.md，證據 /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/。確認 r1 兩項問題是否已處理（213a434 的訊息已推送不可改寫，更正寫在新 commit body；階段之後會 squash），並檢查是否引入新問題。依草案 4.4 審查；最後的回覆就是完整審查紀錄（基準 SHA、受審 SHA、審查結論與問題清單、驗證結果、未驗證項目、試跑觀察），最後一行寫「審查結論：通過」或「審查結論：需修正」。
+codex
+我會依 `git-branch-workflow` 草案 4.4 進行唯讀審查，先核對規格、r1 問題與修正證據，再檢查階段 diff 是否引入新問題；無法在唯讀環境重跑的驗證會明確列出。
+exec
+/bin/zsh -lc "pwd; rg -n 'agents-scan-test|better-agent-terminal|git-branch-workflow' /Users/eason/.codex/memories/MEMORY.md" in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+/Users/eason/playground/external/better-agent-terminal-p2
+350:- gas-harness-router, git-branch-workflow, B87, B275, D12, D13, D51, M08, M09, M10, BDD, TDD, Reviewed-SHA, Validated-SHA, read-only review
+780:applies_to: cwd=/Users/eason/playground/context-checkpoint; reuse_rule=BAT fork 在 /Users/eason/playground/external/better-agent-terminal，證據在 bat-mailroom；SHA 與授權限當次。
+1355:- 已發行 App `Info.plist` 與來源 `src-tauri/tauri.conf.json` 的 bundle identifier 同為 `org.tonyq.better-agent-terminal`。但 BAT `app_data.rs` 還有 `BAT_TAURI_DATA_DIR` 覆寫及既有 Electron userData 目錄優先規則；D-F 必須重查實際解析出的資料目錄，不能只據 bundle id 推定隔離。 [Task 2]
+3211:- 查 `~/Library/Application Support/org.tonyq.better-agent-terminal/windows.json` 的 cwd、agentPreset 與所屬 window profileId；不要用 SDK session/thread ID 代替 BAT terminal ID。[Task 1]
+
+exec
+/bin/zsh -lc "cat /Users/eason/playground/workflow/git-branch-workflow/skill/SKILL.md; sed -n '1,250p' /Users/eason/playground/workflow/git-branch-workflow/git-branch-workflow-draft.md" in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+---
+name: git-branch-workflow
+description: >
+  在 git repo 修改追蹤中的檔案時使用（功能開發、bug 修正、重構；不論使用者有沒有提到 commit），或使用者提到階段分支、
+  整合分支、worktree 平行開發、Reviewed-SHA、chore(verify)、交接紀錄時使用。依「Git 分支與 commit
+  工作流草案」執行：Claude 主 session 擔任整合者並負責所有 git 寫入，階段實作交給 subagent，
+  審查交給 Codex（唯讀）。Claude Code 用 /git-branch-workflow；Codex 用 $git-branch-workflow。
+---
+
+# git-branch-workflow
+
+## 0. 規範來源
+
+- 唯一依據是草案：`/Users/eason/playground/workflow/git-branch-workflow/git-branch-workflow-draft.md`。
+  本 skill 只補充 AI agent 執行草案時的分工與注意事項，不複製草案的指令；指令一律回草案對應小節讀取當下版本。
+- 先讀草案第 3 節（角色）與第 4 節開頭「指令區塊的共同規則」，再依角色讀需要的小節，不必一次讀完整份。
+- 交接紀錄模板：同目錄的 `trial-templates.md` 模板 A。
+- 本 skill 與草案衝突時以草案為準，並記入試跑紀錄（第 7 節）。
+
+## 1. 適用範圍與角色
+
+- 適用：在 git repo 修改追蹤中的檔案（功能開發、bug 修正、重構），不論使用者有沒有提到 commit；成果一律經整合分支、審查後才進 `main`。只讀的問答、調查、審查不需要開整合分支。
+- 不適用：使用者明確要求直接修改、不走流程時。
+- 專案自己的 CLAUDE.md／AGENTS.md 另有 git 流程規範時，以專案為準，不套用本 skill。
+- 角色由執行環境決定，不需要使用者指定：
+
+| 執行環境 | 角色 | 負責 | 不可做 | 要讀的草案小節 |
+|---|---|---|---|---|
+| Claude 主 session | 整合者 | 4.1 規劃、4.2 共用契約與 base tag、派工給階段執行者、送審、4.5 依序合併、4.6 整合驗證、4.7 合併回 `main`、4.8 清理、紀錄分支的 commit 與推送 | 自己在階段 worktree 開發 | 4.1、4.2、4.5–4.8、5.2、5.3 |
+| Claude subagent（被派到某個階段） | 階段執行者 | 4.3 建立 worktree、開發、commit 與推送、4.4 依審查修正、寫交接紀錄檔 | 切換到 `feat/<topic>` 或 `main`；rebase、force push；合併、建立 `chore(verify)`、刪除分支；commit 紀錄分支 | 4.3、4.4、5.1、第 6 節 |
+| Codex | 審查者 | 依 4.4 審查受審 SHA，回覆完整審查紀錄 | 任何 git 寫入；修改 repo 檔案 | 4.4 |
+
+使用者在對話中明確指定其他分工時，依使用者指示。
+
+## 2. 整合者開工
+
+1. `git fetch origin`、`git branch --show-current`、`git worktree list`，並讀紀錄分支（第 3 節）裡進行中 topic 的交接與審查紀錄。
+2. 有進行中的 topic 就從紀錄接續；沒有就從 4.1 開始。先向使用者說明目前狀態與下一步再動手。
+3. 專案設定盡量自己查，查不到才問：
+   - 遠端：`origin`。repo 沒有遠端就停止並問使用者。
+   - `<驗證指令>`：從專案 CLAUDE.md／AGENTS.md、`package.json` scripts、Makefile、CI 設定推得，寫進規劃書。
+   - 預設不走 MR（4.5、4.7 在本機合併，4.9 不適用）；使用者要求走 MR 時才依 4.9。
+4. 需求只需要一個階段時，就規劃成單一階段 `p1`，流程不省略。
+5. 對外且不易撤回的動作先問使用者：4.7 步驟 3（合併並推送 `main`）、4.8 刪除遠端分支。推送 `feat/*` 分支、tag 與紀錄分支不必每次確認。
+
+## 3. 紀錄存放（預設）
+
+交接紀錄、審查紀錄、試跑紀錄放在獨立的紀錄分支 `workflow-records`，不放在階段分支：寫在階段分支會改變受審 SHA，每次更新紀錄都要重新審查。
+
+- worktree：`../<repo>-records`（`<repo>` 是主 checkout 的目錄名稱）
+- 檔案：`<topic>/handoff-p<N>.md`、`<topic>/review-p<N>-r<M>.md`、`trial-log.md`
+- 建立（整合者，只做一次；遠端已有就沿用）：
+  ```bash
+  git fetch origin
+  if git show-ref --verify --quiet refs/remotes/origin/workflow-records; then
+    git worktree add ../<repo>-records workflow-records
+  else
+    git worktree add --orphan -b workflow-records ../<repo>-records
+  fi
+  ```
+- 只有整合者在紀錄 worktree commit 與推送（`git push -u origin workflow-records`）。subagent 與 Codex 只寫檔或回覆內容，避免多方同時操作同一個 worktree。
+- 紀錄分支不合併進 `main`，4.8 也不刪除它。
+
+## 4. 派工給階段執行者（subagent）
+
+每個階段派一個 subagent；互不影響的階段可以平行派出。prompt 要自包含：
+
+- 要先載入 `git-branch-workflow` skill，角色是 `<topic>-p<N>` 的階段執行者
+- 規劃書中這個階段的範圍、完成條件、允許開始條件
+- 分支名稱、base tag、worktree 路徑（`../<repo>-p<N>`）、`<驗證指令>`
+- 交接紀錄檔的絕對路徑（在紀錄 worktree）
+- 完成條件：commit 符合 5.1、已推送、驗證指令通過、交接紀錄已寫；回報分支頂端 SHA
+
+審查要求修正時，派新的 subagent，附上審查紀錄的路徑。
+
+## 5. 送審（整合者呼叫 Codex）
+
+階段執行者回報後，整合者取得基準 SHA（`git rev-parse origin/feat/<topic>`）與受審 SHA（遠端階段分支頂端），執行（Bash timeout 設 600000，或放背景執行）：
+
+```bash
+codex exec -C <階段 worktree> -s read-only \
+  -o <紀錄 worktree>/<topic>/review-p<N>-r<M>.md \
+  "使用 \$git-branch-workflow 擔任審查者。審查 <topic>-p<N> 第 <M> 輪：基準 SHA <基準 SHA>，受審 SHA <受審 SHA>，交接紀錄 <交接紀錄路徑>。依草案 4.4 審查；最後的回覆就是完整審查紀錄（基準 SHA、受審 SHA、審查結論與問題清單、驗證結果、未驗證項目、試跑觀察），最後一行寫「審查結論：通過」或「審查結論：需修正」。"
+```
+
+- `-s read-only` 讓 Codex 無法寫入任何檔案；審查紀錄由 `-o` 寫出最後的回覆。
+- 用 `tail -n 1` 讀結論行判定結果：
+  - 需修正：依第 4 節派新的 subagent 修正，再送下一輪（`<M>` 加 1）。
+  - 通過：commit 並推送紀錄分支，以這份紀錄的受審 SHA 作為 4.5 的 `Reviewed-SHA`。
+  - 檔案不存在、沒有結論行，或紀錄中的受審 SHA 與送審時不同：停止並回報，不要自行判定通過。
+- Codex 審查者：只讀，不執行任何 git 寫入；需要跑測試但被唯讀限制擋下時，列為未驗證項目並說明原因。
+
+## 6. agent 執行草案指令區塊時的調整
+
+草案的指令區塊以「同一個互動終端機」為前提。agent 的 shell 工具與互動終端機不同，只允許做下列調整，其他部分照草案原樣執行：
+
+1. **shell 變數不會跨工具呼叫保留**：Claude Code 的 Bash 工具與 Codex 每次呼叫都是新的 shell，`MERGED_SHA`、`VERIFY_SHA`、`FINAL`、`MAIN_BASE`、`REVIEWED` 等變數在下一次呼叫會消失。草案要求在同一個終端機依序執行的區塊（例如 4.5 步驟 2 接 4.6、4.7 步驟 1a 接 1b、4.7 步驟 2 接步驟 3），要放在**同一次**指令呼叫裡執行，可以先寫成暫存腳本再用 `bash <腳本>` 執行。不要另外加 `set -e` 或改寫 `&&` 串接。
+   - 變數消失時核對會失敗而停止，不會誤合併。**不可**為了讓核對通過而手動把 SHA 填回變數，那等於跳過核對。
+2. **不能開互動編輯器**：4.5 的 `git commit` 會開編輯器。先依 5.2 格式把訊息寫進檔案，把該處的 `git commit` 換成 `git commit -F <訊息檔>`。訊息檔要放在 worktree 以外，放在 worktree 內會讓 `git status --porcelain` 核對失敗；改放在該 worktree 的 git 目錄（例如 `"$(git rev-parse --git-dir)/wf-commit-msg.txt"`），commit 完刪除。不要放 `$TMPDIR` 或 `/tmp`，重開機會被清空。
+3. **佔位符全部換成實際值**：`<topic>`、`<slug>`、`<repo>`、`<驗證指令>`、`<票號>` 等換完才執行，不可留下角括號。沒有票號時 `Refs` 寫規劃書 tag（例如 `<topic>-plan-v1`）。`<Reviewed-SHA>` 必須取自審查紀錄，**不可**用 `git rev-parse` 現取遠端頂端代替，否則 4.5 的核對就失去意義。
+4. **核對失敗就停止**：任何 `test` 核對失敗或整段回傳非 0，停止並回報失敗的是哪一項、相關 SHA 是什麼。不改寫指令、不拿掉核對、不加 `--force`、不手動補建驗證紀錄；依草案該節列出的處理方式處理，草案沒寫到的情況問使用者。
+5. 認為草案指令的順序或旗標需要調整時，不要自行修改，記入試跑紀錄，由人決定是否修訂草案。
+
+## 7. 交接與試跑紀錄
+
+- 階段執行者結束前依模板 A 寫交接紀錄（填最新 SHA）；整合者在 session 結束前 commit 並推送紀錄分支，確保換環境後能接續。
+- 流程已正式採用，仍持續觀察。遇到下列情況時，在紀錄分支的 `trial-log.md` 追加一筆（日期、角色、草案小節、發生什麼事、怎麼處理）；subagent 與 Codex 改為在回報或審查紀錄中寫出，由整合者轉記：
+  - 草案指令照抄無法執行，或第 6 節的調整不夠用
+  - 核對擋下（不論是否預期中）
+  - 草案沒寫到、必須問使用者才能繼續的情況
+  - 每個 worktree 的環境準備時間（草案 8.1）
+  - 流程明顯不合實際使用情境的地方
+# Git 分支與 commit 工作流草案
+
+- 版本：v0.9.1（依第六輪審查修正 4.9 automatic rebase 說明；修訂內容見第 10 節）
+- 日期：2026-11-24
+- 適用：多個 session（人或 AI）平行開發同一個專案、需要跨 session 或換環境接手的情境
+- 用語：本文的「MR」泛指 GitLab merge request 與 GitHub pull request；兩個平台操作上的差異集中在 4.9
+
+## 1. 目標
+
+1. 規劃完成後，互不影響的階段可以用 git worktree 平行開發。
+2. 任何人或新 session 換到新環境後，只靠遠端 repo 和指定的持久紀錄，就能說明目前完成到哪、為什麼這樣做、哪些還沒驗證、下一步怎麼執行。
+3. 追查問題時可以用指令定位到階段，再由階段 commit 與驗證 commit 追查審查與驗證紀錄。
+
+## 2. 核心原則
+
+| 原則 | 內容 |
+|---|---|
+| commit 記錄過去 | 做了什麼、為什麼這樣做 |
+| 交接紀錄記錄未來 | 目前狀態、未完成事項、下一個驗證點，放在跨環境取得得到的位置 |
+| 審查與驗證綁定版本 | 每份審查或驗證結論都對應到確切的 commit SHA |
+| 以階段為單位 squash | 階段分支合併回整合分支時壓成一個 commit；整合分支進 `main` 時保留這些階段 commit（整合驗證紀錄 commit `chore(verify)` 為允許例外） |
+
+### 為什麼歷程要寫在 commit，不能只放在 MR
+
+- MR 的描述、討論串、審查意見、pipeline 結果都存在 GitLab 等平台的資料庫裡，不在 git 物件裡。`git clone`、mirror 到其他 remote、換平台（例如 GitLab 換到 GitHub）時，這些內容都不會跟著 repo 走。
+- 就算在同一個平台內匯出再匯入，MR 編號和網址也可能改變，commit 裡寫的 MR 連結就會失效。
+- 結論寫入已推送、並保留在分支或 tag 可追溯歷史中的 commit，完整取得該歷史（非 shallow clone）後即可閱讀，不需依賴原平台。
+- 因此本規範以 commit 作為歷程依據：要理解一個階段需要的結論（目的、關鍵決策、合併前審查與驗證結論）必須寫進階段 squash commit；合併後的整合驗證結論則以獨立的驗證紀錄 commit 保存。MR、票單只放細節（完整討論、測試輸出），連結失效時不影響理解。
+
+### 歷程保存的承諾範圍
+
+- **開發期間**：保留階段內的細部 commit，用來讓下一個 session 接手。
+- **長期保存**：只保證保留階段成果、關鍵決策、審查與驗證結論，以階段 squash commit 與整合驗證 commit 的內容為準；它引用的 MR 或外部紀錄只當補充。
+- 階段內的細部 commit 在 squash 並刪除階段分支後，**不保證**還找得到（見 4.8、第 8 節）。某次修正的理由如果值得長期追查，必須寫進階段 squash 摘要。
+
+## 3. 分支結構與角色
+
+```
+main
+ └─ feat/<topic>                     整合分支：規劃書、共用契約、各階段 squash commit 與驗證 commit
+     ├─ feat/<topic>-p1-<slug>       階段分支（worktree A）
+     ├─ feat/<topic>-p2-<slug>       階段分支（worktree B）
+     │   └─ fix/<topic>-p2-r1        審查修正分支（必要時才開）
+     └─ feat/<topic>-p3-<slug>       相依階段，前置階段整合並驗證後才建立
+```
+
+命名用連字號 `-` 而不是斜線 `/` 分隔階段：git 不允許 `feat/X` 和 `feat/X/p1` 兩個分支同時存在（已實測：`cannot lock ref ... 已存在`）。
+
+| 角色 | 工作位置 | 職責 |
+|---|---|---|
+| 整合者（一個人或一個 session） | 固定的整合 worktree，只有這裡 checkout `feat/<topic>` | 建立共同起點、核對 SHA 並依序合併階段、執行整合驗證與記錄、合併回 `main` |
+| 階段執行者 | 各自的階段 worktree | 開發、提交審查、維護交接紀錄；**不在**階段 worktree 切換到整合分支 |
+
+同一個分支不能同時在兩個 worktree checkout，所以整合操作必須集中在整合 worktree 進行。
+
+## 4. 流程
+
+**指令區塊的共同規則**（4.5–4.9）：
+- 核對與動作以 `&&` 串接，任一核對不通過，後面的動作不會執行。不用 `|| echo` 這類只印提示的寫法，因為整段仍會回傳成功。
+- 跨區塊的前提以 shell 變數傳遞：區塊開頭先 `unset`，只有核對通過才會設定變數；前一個區塊失敗時變數是空的，下一個區塊的核對就會失敗。所以同一節的區塊要在同一個終端機依序執行。
+- `<驗證指令>` 換成專案的完整驗證（test / lint / build / typecheck），並且直接串在記錄驗證結果的指令前面：驗證失敗就不會留下「驗證通過」的紀錄。
+
+### 4.1 規劃
+
+**為什麼**：所有平行分支要從同一份規劃出發，而且開工前就要判斷哪些階段真的可以平行。
+
+**怎麼做**：
+```bash
+git switch -c feat/<topic> main
+# 撰寫規劃書，定稿後
+git commit -m "docs: <topic> 規劃書定稿"
+git tag <topic>-plan-v1          # 只標記規劃定稿，不作為階段分支起點
+```
+規劃書中每個階段都要列出：
+
+| 欄位 | 說明 |
+|---|---|
+| 範圍 | 負責的檔案／模組 |
+| 前置階段 | 必須先整合並通過 4.6 驗證的階段；沒有就寫「無」 |
+| 共用檔案負責者 | 多個階段都會碰到的檔案由誰修改 |
+| 允許開始條件 | 例如「`<topic>-base-v1` 已建立」或「p1 已整合並通過 4.6」 |
+| 完成條件 | 可以獨立判斷是否達成的驗收條件 |
+
+判斷不了是否互不影響的階段，改成依序進行。
+
+### 4.2 共用契約與共同起點
+
+**為什麼**：git 只偵測得到文字衝突，偵測不到語意衝突。共用契約先定案，平行階段才有一致的依據；共同起點要在契約完成**之後**建立，否則階段分支會漏掉契約。
+
+**怎麼做**（在整合 worktree）：
+```bash
+# interface、DB schema、生成的 mock、lockfile、共用設定等完成並 commit 後
+git tag <topic>-base-v1          # 第一批平行階段的共同起點
+git push origin feat/<topic> <topic>-plan-v1 <topic>-base-v1
+```
+- 各階段只能依賴已定案的契約；需要修改契約時，由整合者在整合分支修改，再通知各階段同步（見 4.3）。
+- 之後每一批新的平行階段開始前，都在整合分支上打新的 `<topic>-base-v<N>`。
+
+### 4.3 階段開發
+
+**為什麼**：每個階段在獨立 worktree 進行，互不干擾；分支推到遠端，換環境也能接手。
+
+**起點規則**：
+- 平行階段：從當批的 `<topic>-base-v<N>` 建立。
+- 相依階段：前置階段整合回 `feat/<topic>` 並通過 4.6 驗證（已留下 `chore(verify)` commit）後，由整合者打新的 base tag，再從該 tag 建立。
+
+**怎麼做**：
+```bash
+git worktree add -b feat/<topic>-p1-<slug> ../<repo>-p1 <topic>-base-v1
+cd ../<repo>-p1
+# 各自安裝相依套件、設定 .env、確認 port / 本機 DB 不衝突
+git push -u origin feat/<topic>-p1-<slug>
+```
+- 階段內的 commit 可以細碎；格式見 5.1。
+- 需要同步整合分支的更新（例如契約修改）時，在階段 worktree 執行：
+  ```bash
+  git fetch origin
+  git merge origin/feat/<topic>
+  ```
+  不用 rebase。階段分支最後會被 squash，merge commit 不會留到整合分支，也不需要 force push。同步後依 4.4 重新確認受影響部分。
+
+worktree 注意事項：
+- 不共用：`node_modules`、venv、`.env`、build 產物，每個 worktree 都要各自準備。
+- 共用：`.git/info/exclude`、hooks（已實測 `info/exclude` 在 worktree 間共用）。
+
+### 4.4 審查與修正
+
+**為什麼**：只寫審查輪次無法知道審查者看的是哪個版本、哪些問題已處理；審查結論必須綁定確切版本，之後的變更才知道要重驗什麼。
+
+**怎麼做**：
+1. 審查紀錄寫在 MR 或其他持久位置，至少包含：
+
+   | 欄位 | 內容 |
+   |---|---|
+   | 基準 SHA | 審查當下目標分支（`feat/<topic>`）的 SHA |
+   | 受審 SHA | 被審查的階段分支 SHA |
+   | 審查結論 | 通過／需修正，及問題清單 |
+   | 驗證結果 | 跑了哪些 test / lint / build，結果如何 |
+   | 未驗證項目 | 沒跑或無法在本機驗證的項目，及原因 |
+
+   完整紀錄可以放在 MR；但合併前的審查與驗證結論和受審 SHA 必須寫進階段 squash commit（5.2），MR 連結只當補充。commit 不貼完整測試輸出。
+2. 修正方式：
+   - 小修正：直接在階段分支 commit，subject 標明對應的審查輪次，例如 `fix: 依審查 r1 修正分頁邊界`。
+   - 審查期間原分支需要凍結，或修正範圍大到需要獨立審查時，才開 `fix/<topic>-p<N>-r<M>`，驗證後合併回**階段分支**，不直接進整合分支。
+3. 重驗規則：審查後只要有新增修正、同步整合分支或解決衝突，都要重新確認受影響部分，並在審查紀錄補上新的受審 SHA。**最後一次審查的受審 SHA 必須等於準備合併的 SHA**，才能進入 4.5。
+
+### 4.5 階段合併（squash）
+
+**為什麼**：階段內的細碎 commit 適合開發中接手，不適合長期保存；壓成一個階段 commit，歷史的單位就跟「一次審查、一次驗證」對齊。合併由整合者在整合 worktree 依序進行，避免多個階段同時改動整合分支。合併前要用指令核對 SHA，核對不通過就不執行合併：如果只靠人看，審查之後才推上來的 commit 會被略過，並在 4.8 刪除分支時失去保存。
+
+**怎麼做**（在整合 worktree，一次只合併一個階段，以下指令在同一個終端機執行）：
+```bash
+unset MERGED_SHA
+git fetch origin
+REVIEWED=<Reviewed-SHA>
+STAGE=origin/feat/<topic>-p1-<slug>
+
+# 1. 閱讀該階段完整歷程
+git log --reverse origin/feat/<topic>.."$REVIEWED"
+
+# 2. 核對通過才 squash 並 commit：遠端階段分支頂端必須等於受審 SHA，整合 worktree 必須乾淨
+test "$(git rev-parse "$STAGE")" = "$REVIEWED" \
+  && test -z "$(git status --porcelain)" \
+  && git merge --squash "$REVIEWED" \
+  && git commit \
+  && MERGED_SHA=$(git rev-parse HEAD)   # git commit 依 5.2 格式撰寫階段 commit
+```
+- 步驟 2 全部通過才會設定 `MERGED_SHA`，4.6 步驟 1 要求 HEAD 等於它，所以 4.5 到 4.6 要在同一個終端機連續執行。走 MR 合併時改由 4.9 的同步核對設定。
+- 步驟 2 的任一條件不成立，後面的指令都不會執行：
+  - 遠端頂端不等於受審 SHA：停止，回到 4.4 審查新版本，取得新的 `Reviewed-SHA` 後再重來。
+  - 整合 worktree 不乾淨：先查明來源再處理，不要直接合併。
+- squash 發生衝突時（`merge --squash` 回傳失敗並列出衝突檔案），不在整合 worktree 解決，因為解決結果沒有 SHA 可以審查：
+  ```bash
+  git reset --merge                # 還原整合 worktree
+  git status --porcelain           # 確認沒有任何輸出
+  ```
+  `merge --squash` 不會建立 `MERGE_HEAD`，所以不能用 `git merge --abort` 取消（已實測：會出現「沒有要終止的合併」）。還原後交回階段執行者：依 4.3 把整合分支 merge 進階段分支並解決衝突 → 依 4.4 重新審查、取得新的 `Reviewed-SHA` → 重新執行 4.5。
+- 目標分支（`feat/<topic>`）自審查基準 SHA 以來如果已合入其他階段，整合者須確認沒有語意衝突；最後由 4.6 的整合驗證把關。
+- 走 MR 合併時，不靠人看畫面比對 SHA，改用平台的 SHA 條件式合併，合併後再同步核對，見 4.9。
+- squash 訊息寫得好不好，決定後人能不能看懂這個階段。必須先讀過階段的完整 log 再寫摘要，可以交給模型整理，但要人工確認。
+- 本機 `merge --squash` 只會產生一個 commit。走 MR 時結果依平台而定：GitHub 只產生一個 squash commit；GitLab 選「Merge commit」時會**另外產生一個 merge commit**（見 4.9）。
+
+### 4.6 整合驗證
+
+**為什麼**：各階段分支的綠燈只代表「各自正確」，「合起來也正確」必須在整合分支上另外驗證。整合測試在 squash commit 建立後才執行，因此驗證結論以獨立的驗證 commit 保存進 git 歷史。驗證 commit 只能記錄結論、不能夾帶任何程式變更，所以驗證前要固定受測 SHA 並確認工作目錄就是這個版本，驗證後再核對一次。
+
+**怎麼做**（在整合 worktree，同一個終端機）：
+```bash
+# 1. 固定受測 SHA：HEAD 是 4.5 或 4.9 核對過的合併結果、工作目錄完全乾淨，才會設定 VERIFY_SHA
+unset VERIFY_SHA
+test -n "${MERGED_SHA:-}" \
+  && test "$(git rev-parse HEAD)" = "$MERGED_SHA" \
+  && test -z "$(git status --porcelain)" \
+  && VERIFY_SHA=$(git rev-parse HEAD) \
+  && echo "OK：受測版本 $VERIFY_SHA"
+
+# 2. 驗證通過才記錄：HEAD 沒變、追蹤中的檔案沒被改動，才建立驗證紀錄 commit；
+#    建立後確認它的 tree 與受測版本相同，才推送
+test -n "${VERIFY_SHA:-}" \
+  && <驗證指令> \
+  && test "$(git rev-parse HEAD)" = "$VERIFY_SHA" \
+  && git diff --quiet HEAD \
+  && git commit --only --allow-empty \
+       -m "chore(verify): <topic>-p<N> 整合驗證通過" \
+       -m "驗證結果：<跑了哪些檢查與結果；未驗證項目>" \
+       --trailer "Validated-SHA: $VERIFY_SHA" \
+       --trailer "Refs: <票號>" \
+       --trailer "Phase: <topic>-p<N>" \
+  && test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$VERIFY_SHA^{tree}")" \
+  && git push origin feat/<topic>
+```
+- 步驟 2 沒有完成推送，就停止並查明原因，不要補建驗證紀錄。tree 核對失敗時，驗證 commit 只在本機、沒有推送，查明後用 `git reset --soft HEAD~1` 撤回。
+- `--allow-empty` 不保證建立的是空 commit：index 有暫存內容時會一起提交（已實測）。實際把關的是建立前的 `git diff --quiet HEAD` 與建立後的 tree 核對；`--only` 不帶路徑時會略過暫存內容（已實測），是多一層保護，模擬腳本拿掉它結果不變。
+- 步驟 1 要求工作目錄完全乾淨，避免殘留檔案影響測試結果；步驟 2 只檢查追蹤中的檔案，驗證產生的未追蹤檔案（例如 coverage 報告）不影響。
+- trailer 必須用 `--trailer` 加入，不能各自用 `-m`：git 只把訊息的最後一個段落當 trailer，每個 `-m` 都會自成一段，結果只有最後一行會被解析（已實測）。
+- 驗證失敗時，**停止合併下一個階段**，從整合分支開 `fix/<topic>-integ-<N>` 修正；修正同樣經 4.5 或 4.9 合併並取得 `MERGED_SHA`，重新通過驗證、留下 `chore(verify)` commit 後，才繼續。
+
+### 4.7 合併回 main
+
+**為什麼**：保留階段 commit 與驗證紀錄 commit，`git log` 看得到階段邊界，`git bisect` 也能定位到是哪個階段引入問題。合併前要驗證「目前的 `main` 加上整合分支」的結果，並把驗證時的 `main` 版本記錄成 `Main-Base`；最後合併前確認本機與遠端的 `main` 都還是這個版本。只用 `git merge --ff-only origin/main` 做不到這點：本機 `main` 如果有額外的 commit，它會顯示「已經是最新的」並保留那些 commit，之後就會連同未驗證的內容一起推上去（已實測）。
+
+**步驟 1：併入最新 main 並驗證**（在整合 worktree，同一個終端機）
+```bash
+# 1a. 記錄 main 基準並併入（不用 rebase，整合分支是共用分支）
+unset MAIN_BASE VERIFY_SHA
+git fetch origin \
+  && test -z "$(git status --porcelain)" \
+  && MAIN_BASE=$(git rev-parse origin/main) \
+  && git merge --no-edit "$MAIN_BASE" \
+  && test -z "$(git status --porcelain)" \
+  && VERIFY_SHA=$(git rev-parse HEAD) \
+  && echo "OK：受測版本 $VERIFY_SHA，main 基準 $MAIN_BASE"
+
+# 1b. 驗證通過才記錄
+test -n "${VERIFY_SHA:-}" && test -n "${MAIN_BASE:-}" \
+  && <驗證指令> \
+  && test "$(git rev-parse HEAD)" = "$VERIFY_SHA" \
+  && git diff --quiet HEAD \
+  && git commit --only --allow-empty \
+       -m "chore(verify): <topic> 合併回 main 前整合驗證通過" \
+       -m "驗證結果：<跑了哪些檢查與結果；未驗證項目>" \
+       --trailer "Validated-SHA: $VERIFY_SHA" \
+       --trailer "Main-Base: $MAIN_BASE" \
+       --trailer "Refs: <票號>" \
+  && test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$VERIFY_SHA^{tree}")" \
+  && git push origin feat/<topic>
+```
+- 1a 併入 `main` 發生衝突時，`VERIFY_SHA` 不會被設定。在整合 worktree 解決衝突並完成 merge commit 後，執行下面這行再接 1b；解決結果由這次驗證涵蓋：
+  ```bash
+  test -z "$(git status --porcelain)" && VERIFY_SHA=$(git rev-parse HEAD) && echo "OK：受測版本 $VERIFY_SHA"
+
+exec
+/bin/zsh -lc 'cat /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/handoff-p2.md; cat /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/review-p2-r1.md; rg --files /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2; cat /Users/eason/.codex/docs/memories/approved/taiwan-wording-vocabulary.md' in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+# 交接紀錄：agents-scan-test-p2
+
+注意：`~/.claude/skills/git-branch-workflow/trial-templates.md` 不存在，欄位改依草案第 6 節的表格。
+
+| 欄位 | 內容 |
+|---|---|
+| 目前狀態 | 分支 `feat/agents-scan-test-p2-login-deadline`，頂端 SHA `213a434844774f69f6e5100d6f0ce6a8bd220ef8`（已推送），base `agents-scan-test-base-v1`（929c646）。worktree：`/Users/eason/playground/external/better-agent-terminal-p2`。diff：`src-tauri/src/remote_server.rs` 1 檔，+12 -3，只在 `login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth` 內 |
+| 已做的決定 | `read_exact` 錯誤 kind 改為 `matches!(WouldBlock \| TimedOut)`，失敗訊息帶實際錯誤，上方加平台差異註解；其他斷言與正式程式碼不動（依規劃書增補 v2） |
+| 已驗證 | 證據目錄 `/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/`（檔名含受測 SHA 213a434 與 exit code）。1) 單一測試 headless 連跑 20 次：20/20 通過（single-x20）。2) 反向驗證 `deadline: None`：失敗，`expected WouldBlock or TimedOut, got UnexpectedEof: failed to fill whole buffer`（reverse-deadline-none），已還原、`git status --porcelain` 為空。3) headless 全套：287 passed、1 failed（僅 `commands::claude::tests::supported_agents_native_reads_frontmatter`）、1 ignored（headless-full）。4) `pnpm run check:tauri-rust` exit 0。5) desktop `--workspace --lib remote_server::`：18 passed、0 failed（exit 0）。每步後追蹤檔無變更 |
+| 未驗證 | 未跑完整 `pnpm run test:tauri-rust` 與 shell reveal_target 測試（依指示）；Windows 行為未驗證（僅依讀碼）；fb6d835 曾通過的原因未查證 |
+| 下一步 | 整合者送審 213a434；待 p1、p2、shell 修正整合後重驗 desktop 全套 |
+| 環境設定 | `pnpm install --frozen-lockfile`、`(cd node-sidecar && pnpm install --frozen-lockfile)`、`pnpm run build:tauri-sidecar`；無機密。耗時約 7.9 秒（pnpm store 已有快取；Rust target 為此 worktree 首次編譯，未另計） |
+| 相關連結 | 規劃書 `better-agent-terminal-integ/docs/plans/2026-12-03-agents-scan-test.md` 增補 v2；Refs `agents-scan-test-plan-v2` |
+
+試跑觀察：env 準備的 log 檔名標 base SHA（準備時尚未 commit）；commit 時我漏了 `git add` 致第一次 commit 空跑，已補，無副作用。
+
+## r1 修正（最新）
+
+| 欄位 | 內容 |
+|---|---|
+| 最新 SHA | `c78120d5f311cadd9862d9d3e6cb35e4404cf03a`（已推送），上一個受審 SHA `213a434`。本輪 diff（213a434..c78120d）：`remote_server.rs` 只動 `read_exact` 斷言上方註解，+5 -4，程式碼不變 |
+| r1 處理 | 依 `review-p2-r1.md`：1) 註解改為「依 std 文件，Unix 通常回 WouldBlock、Windows 可能回 TimedOut；期限已過才開始的讀取回 TimedOut」；2) 「正式讀取迴圈（handle_client 與 accept_websocket_tls）接受兩種錯誤並另外檢查期限」，不再概括為所有正式呼叫端；3) 新 commit body 更正 213a434 訊息：「failed on macOS and Linux」實際只在 macOS 觀察到，Linux 為依平台行為推論、未實測（未 amend，因不得改寫歷史） |
+| 已驗證 | 證據在 `evidence/p2/`（檔名含 c78120d 與 exit code）：diff 只動註解行（diff-c78120d-exit0.log，另以 grep 確認無非註解變更行）；單一測試 headless 跑 3 次全部通過（test-c78120d-run1..3-exit0.log）；`git status --porcelain` 為空（status-c78120d-exit0.log） |
+| 未驗證 | 未重跑全套、desktop、`check:tauri-rust`（註解變更，依指示範圍）；Linux、Windows 未實測 |
+| 下一步 | 整合者送審 c78120d（r2） |
+本輪需修正：測試修改符合增補 v2，但 commit 訊息含未驗證的 Linux 失敗陳述，註解對正式呼叫端的描述也過於概括。
+
+- 基準 SHA：`7ad8e0d6f4032285dc570296cb4b453d1c109615`
+- 受審 SHA：`213a434844774f69f6e5100d6f0ce6a8bd220ef8`
+- 階段 diff：`929c6468413397bc532433c6f4e6e393d578a3df..213a434844774f69f6e5100d6f0ce6a8bd220ef8`
+- 規格：基準 SHA 中規劃書的「增補 v2：p2 計時測試」。
+- 角色與範圍：依草案 4.4 唯讀審查，未修改檔案或執行 git 寫入。
+
+**問題清單**
+
+1. **[P2] Commit body 將推論寫成 Linux 已重現。**  
+   `213a434` 寫道：`the test failed on macOS and Linux`。提供的交接與證據沒有 Linux 執行結果。平台錯誤碼差異可以支持修改理由，但不能證明這個測試曾在 Linux 失敗。請改成已觀察到的 macOS 失敗，Linux 如需保留則明列為依平台行為推論，或補上實測證據。
+
+2. **[P2] 註解應限縮平台與呼叫端陳述。**  
+   [remote_server.rs:4172](/Users/eason/playground/external/better-agent-terminal-p2/src-tauri/src/remote_server.rs:4172) 的 `Unix ... report WouldBlock and Windows reports TimedOut` 寫成固定對應；官方文件描述的是 Unix **通常**回傳 `WouldBlock`、Windows **可能**回傳 `TimedOut`，宜使用相同強度的措辭。[Rust 官方文件](https://doc.rust-lang.org/std/net/struct.TcpStream.html#method.set_read_timeout)  
+   同段 `Production callers treat both kinds as a timeout` 也應明確限定為讀取迴圈：正式寫入路徑會將兩者一律轉成錯誤並向上傳遞，並非都進入逾時重試分支。建議改成「正式讀取迴圈接受兩種錯誤，並另外檢查期限」。
+
+**四項重點的審查結果**
+
+- **絕對期限意圖保留。** 測試仍設定 100ms 期限，寫入端每 20ms 傳送 1 byte、共 12 byte，讀取端要求 100 byte。接受兩種逾時錯誤後，仍排除沒有期限時的 `UnexpectedEof`。反向驗證紀錄確實在該斷言以 `UnexpectedEof` 失敗。這支持規格要求的判別能力；測試未量測精確的 100ms 上限。
+- **解除期限意圖保留。** [remote_server.rs:4185](/Users/eason/playground/external/better-agent-terminal-p2/src-tauri/src/remote_server.rs:4185) 起的斷言未變：等待期限到期、寫入失敗、設為 `None`、`expired()` 為 false、再次讀到資料。此處驗證的是解除期限機制；正式認證分支確實在第 1470 行解除期限，但本測試不是完整認證流程測試。
+- **不修改正式錯誤處理成立。** 已追查所有 `DeadlineTcpStream` 使用路徑：
+  - `handle_client` 的 `ws.read()` 對 `WouldBlock`／`TimedOut` 同樣 `continue`，下一輪先檢查 `expired()`；處理認證訊息前也再次檢查期限。
+  - `accept_websocket_tls` 的 `tls.read()` 對兩者採相同重試與期限判定。
+  - 握手回應的 `write_all`／`flush`，以及經 `send_frame` 的所有寫入，均將錯誤轉換後傳遞，沒有只接受其中一種錯誤的分支。
+- **變更範圍符合規格。** diff 僅一檔、`+12/-3`，全部位於指定測試函式內；正式程式碼未變。Commit 的 `Refs`、`Phase` trailer 符合草案 5.1。
+
+**驗證結果**
+
+已讀取提供的原始紀錄，結果與交接一致：
+
+| 項目 | 紀錄結果 |
+|---|---|
+| Headless 單一測試連跑 | 20/20 通過，各次 exit 0 |
+| 暫改 `deadline: None` | 在目標斷言以 `UnexpectedEof` 失敗，exit 101 |
+| Headless 全套 | 287 passed、1 failed、1 ignored；唯一失敗為 p1 範圍的 frontmatter 測試 |
+| `pnpm run check:tauri-rust` | exit 0 |
+| Desktop `--workspace --lib remote_server::` | 18 passed、0 failed，exit 0 |
+| 本輪靜態檢查 | `git diff --check` 通過；HEAD 等於受審 SHA，工作目錄乾淨 |
+
+上述測試成功結果來自交付紀錄，未稱為本輪獨立重跑通過。紀錄檔名標示受測 SHA；反向驗證本來就是暫改後的工作樹，並非原樣的受審 tree。
+
+**未驗證項目與試跑觀察**
+
+- 本輪直接執行既有 headless、desktop 測試執行檔，各試一次；兩者皆在 `TcpListener::bind` 因 sandbox 的 `PermissionDenied` 失敗，尚未進入期限斷言。因此無法獨立確認執行結果，也不能將這兩次失敗判為程式回歸。
+- 未重新編譯或執行變異測試，受唯讀限制；歷史還原動作僅有交接陳述，本輪可確認目前工作目錄乾淨。
+- Linux、Windows 未實測；`fb6d835` 曾通過的原因未查證。
+- 完整 desktop、shell `reveal_target` 測試依增補 v2 留待整合後驗證；本輪未跑前端 typecheck、compile、sidecar 或封裝。
+- Git 讀取指令出現系統快取寫入受拒警告，但 SHA、diff 與狀態查詢仍成功。上述 sandbox 限制請由整合者轉記試跑紀錄。
+
+審查結論：需修正/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/env-prep-base929c646-exit0.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/test-c78120d-run2-exit0.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/check-tauri-rust-213a434.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/build-single-213a434.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/codex-r2-stdout.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/test-c78120d-run3-exit0.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/diff-c78120d-exit0.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/codex-r1-stdout.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/status-c78120d-exit0.log
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/test-c78120d-run1-exit0.log
+---
+status: approved
+scope: global
+applies_to: both
+confidence: verified
+verified_on: 2026-08-19
+source: distill(v1)+ 2026-08-19 session 草稿經 owner 人工審核修訂(v2)
+reviewed_by: slam0504
+supersedes: 本檔 v1(2026-07-20,commit 歷史可查)
+---
+
+# 台灣慣用語詞條表與校對工作流
+
+書面中文(報告、文件、commit message、MR / PR 描述、對話輸出)遵循台灣書面語。
+v2(2026-08-19,owner 審核):新增「代理人速記」分類與構詞模式、整理 a7baf5a 對照範例、
+校對工作流改兩段式;v1 內容(對岸用語詞表、語感避免類)全數保留於後,並補回
+v1 曾核可但正式來源漏收的「播種 → seed」條目。
+
+## 詞表:代理人速記 → 自然中文(2026-08-19 新增)
+
+模型在長對話中自我增強出的內部速記。一對一長期對話裡讀者或許能根據前後文理解,
+但團隊文件的每位新讀者都得重新理解,必須避免。
+修法多半是「展開成完整句子」,不是逐詞替換——同一速記在不同語境展開成不同句子,
+機械代換會產出同樣不自然的重複套語。
+
+### 一律改寫(生造中文速記,內外都不用)
+
+| 速記 | 展開方向 | 說明 |
+|---|---|---|
+| 守門(測試) | 防止回歸的測試 / 啟動前檢查 | 依語境:test 或 runtime guard |
+| 打紅 / 帶紅 | 讓測試失敗 / 測試出現失敗 | |
+| 紅在正題 | 因目標行為遭破壞而失敗 | |
+| 零接線 / 零異動 / 零丟失 | 尚未接入正式流程 / 沒有任何變更 / 內容不會遺失 | 「零+名詞」壓縮一律展開成否定句 |
+| 打通 | 完成串接 | a7baf5a 硬性裁決 B |
+| 收乾 | 事件處理完成 / 清空 | |
+| 錄流 | wire log(原始通訊紀錄) | a7baf5a 硬性裁決 A,11 處全改 |
+| 閉環 | 完整流程 | |
+| 泛化 | 共用 / 抽出共同邏輯 | 僅限這個語意;機器學習的泛化(generalization)是正式術語,不改 |
+| 量牆鐘 | 以實際經過時間(wall clock)判定 | |
+| 縫隙 | 整合缺口 / 任務銜接處 | 測試設計語境的 seam 指可替換或攔截的位置,保留原文加說明,不硬譯 |
+| 臨場輸入 | 未經核可的臨時判定條件 | |
+| 誠實邊界 | 保證範圍 | |
+| 硬性項目 | 系統管控項目 / 需由系統解除的項目 | 僅限 sdlc-workbench escalation 語境的既有裁決,非全域替換規則 |
+
+### 內部可用、對外說明(英文術語:內部紀錄可保留,對使用者書面首次出現加中文說明)
+
+| 術語 | 對外寫法 |
+|---|---|
+| fail loud | 明確拒絕並回報錯誤(fail loud) |
+| fail-closed | 採 fail-closed(逾時或異常時預設拒絕) |
+| production path | 正式執行路徑 |
+| projection | 由既有紀錄重新計算(projection) |
+| one-shot | 獨立的單次執行(one-shot) |
+| oracle surface | 測試能判斷哪些行為(oracle surface) |
+| evidence runner | 執行測試並收集證據的工具(evidence runner) |
+| ownership | 依語境:責任歸屬 / 資源持有權 / 生命週期管理 |
+| bounded wait | 設有逾時上限的等待 |
+| mutation(測試) | 變異測試中刻意植入的錯誤(mutation) |
+
+## 構詞模式(比詞條更通用,新速記出現時先對照這裡)
+
+1. 「零+名詞」壓縮(零丟失 / 零接線 / 零變更)→ 展開成否定句
+2. 「異 / 全 / 雙 / 逐+名詞」文言壓縮(異 cwd / 全 package / 逐 task)→ 展開(cwd 不一致時 / 所有 package / 逐項任務)
+3. 英文名詞硬接中文動詞(打通 wire / 收乾事件 / 錄流收尾)→ 拆成完整動作句
+4. 名詞堆疊無動詞(收尾 ownership / Usage 語意雙軌 / STALE 權威判定)→ 補主詞與動詞
+5. 顏色與攻防隱喻(打紅 / 紅燈特徵 / 帶紅)→ 直述「測試失敗」;「偽陽性」通行可留
+6. 保留英文的術語首次出現加中文說明,之後可直接使用
+
+## 對照範例
+
+完整 90 條見 ai-software-engineering repo 的
+`.superpowers/sdd/2026-08-14-m3b-multi-session/readme-language-report.md`。
+以下選句子級改寫(不是換詞是重寫):前 14 組整理自 a7baf5a owner 兩輪 README 審查,
+末 1 組整理自 2026-08-19 的 owner review。
+
+| 原文 | 改後 |
+|---|---|
+| 先 quiesce 舊 session、等事件收乾與錄流收尾,再開新 | 先讓舊 session 停止接受新工作並完成收尾,等待事件處理完成並關閉 wire log,再開啟新的 session |
+| 超限 fail loud | 超出上限時明確拒絕並回報錯誤(fail loud) |
+| 切回零丟失 | 切回時內容不會遺失 |
+| 異 cwd 拒絕 | cwd 不一致時拒絕恢復 |
+| 收尾 ownership — 錄流收尾多來源併發時由 RecordingLease 保證恰一次 | 收尾責任歸屬 — 多個來源同時要求收尾時,由 `RecordingLease` 確保只執行一次 |
+| dirty-tree 拒核 | 工作樹有未提交變更時拒絕核可 |
+| 未知結局不偽裝 exit 0 | 無法確認程序結束狀態時,不會將結果記為 exit 0 |
+| 核可後規格變更即時觸發 STALE 失效 | 核可後規格一有變更,狀態立即轉為 STALE |
+| 紅燈特徵匹配已核可 descriptor | 測試輸出符合預先核可的失敗特徵 |
+| 逐 task risk 決議(selected < planner 需 override_reason) | 逐項任務的風險決議(所選風險等級低於規劃器建議時必須填寫 `override_reason`) |
+| 雙 CLI wire 打通 | 完成 Claude Code stream-json 與 Codex app-server JSON-RPC 串接 |
+| 稽核寫入失敗 fail-loud 直達 UI | 稽核寫入失敗時立即在 UI 顯示錯誤 |
+| provider 端強制零 workspace 變更 | 由 provider 強制禁止變更 workspace 內容 |
+| 80-rune 截斷 | 最多顯示 80 個 Unicode 字元 |
+| 刪除兩處守門時,必須各自紅在正題斷言 | 分別移除這兩項檢查時,對應的測試都必須因目標行為遭到破壞而失敗 |
+
+使用者每次再糾正新句,補一組進本表。
+
+## 內外分界
+
+僅供代理人使用的內部紀錄(例如 `.agent/`、`.remember/` 與內部進度紀錄)可保留
+精確英文術語及既有縮寫。提交至 README、docs、commit、PR 或交付給使用者的內容,
+仍須遵守本規範。內部紀錄的內容要進對外文字時,經過語言校對那一段,不直接複製貼上。
+
+## 校對工作流(v2:兩段式)
+
+輸出書面中文分兩段檢查,不得合併為一次:
+
+1. **技術審查** — 事實、程式路徑、測試證據。此段不管語言。
+2. **語言審查** — 只處理台灣用語、句子完整性與可讀性;**不得改變技術判定**。
+   - 對岸用語:環境有 `zhtw-mcp` 之類工具先跑 lint 列 issue
+   - 代理人速記:grep 清單掃(`守門|打紅|帶紅|零接線|閉環|收乾|打通|錄流|量牆鐘|臨場|誠實邊界`)
+   - 句子自然度:無法機械判定,人工或獨立語言 reviewer 通讀
+
+lint issue 分四類:必改 / 建議改 / false positive(語境誤判,如「一次性 → 拋棄式」、
+「前綴 → 字首」、「通過[pass 意] → 透過」)/ 排版破壞(標點空格刪除、`-` → `~` 數字範圍、
+表格半形 `,` 改全形)。確定需修改的項目可批次替換;邊界案例依既有用詞或使用者偏好處理;
+false positive 與排版類絕不動。完成後使用者肉眼掃補抓字典盲區。
+
+全文詞彙替換前先 grep 既有用詞,對齊目前最常使用的版本,避免引入新詞造成不統一。
+不確定某詞是否台灣常用時,主動標出讓使用者選、不要默默用下去。
+
+## 詞表:對岸用語 → 台灣對應(v1 保留)
+
+| 避免 | 使用 | 說明 |
+|---|---|---|
+| 優化 | 最佳化 | |
+| 數據 / 數據源 | 資料 / 資料來源 | |
+| 用戶 | 使用者 | |
+| 組件 | 元件 | |
+| 健壯性 | 穩健性 / 強固性 | |
+| 通過 [X 方式] | 透過 [X 方式] | 「通過考試 / 通過門檻」這類 pass 意保留「通過」 |
+| 調優 | 調整最佳化 / 調校 | 兩岸都用但對岸高頻,zhtw 字典常沒收錄 |
+| 文件(指 file) | 檔案 | 文件(指 document)兩岸都用 |
+| 視頻 | 影片 | |
+| 軟件 | 軟體 | |
+| 質量 | 品質 | |
+| 項目(指 project) | 專案 | 項目(指 item / 條目)兩岸都用 |
+| 根因 | 原因 | 使用者實際用語習慣 |
+| 灰度(發布) | 分批上線 / canary release | 「灰度」為對岸用語,台灣不通用 |
+| 上報 | 回報 / 開 issue 給上游 | 「上報」偏對岸公文語感 |
+| 回滾 | rollback / 回退 | 工程溝通直接用原文最清楚 |
+| (訊息 / 資料)落地 | 寫入 / 送達 | 「落地」保留給「方案落實」語境 |
+| 體檢(repo 體檢) | 健檢 | 台灣說健康檢查 / 健檢 |
+| ○○窗(停頓窗 / 觀察窗) | ○○期間 / window(原文) | 「窗」單字直譯生硬 |
+| 錯位消費 | 從錯誤的 offset 消費 | 生造詞,直接描述 |
+| 播種(計數器/資料 seed) | seed(原文) | 生造譯名;農業語境的播種不受影響 |
+| 離組 | 離開 group | leave group 直譯生硬 |
+| 懶載入 | 延遲載入 | a7baf5a 補收 |
+| 自動探測 | 自動偵測 | a7baf5a 補收 |
+| 表示圖層 | 呈現層 | a7baf5a 補收 |
+
+## 語感避免類(v1 保留)
+
+- 「動詞+爆」構詞(拉爆 / 打爆 / 捅爆 / 刷爆)— 對岸網路語感
+- 帶政治梗的流行語(開好開滿 / 發大財 / 貨出得去)— 技術文件會觸發政治聯想
+- 中性網路語(一坨 / 超猛 / 神扯 / 爆炸)— 閒聊可用,正式書面避免
+
+**核心原則(使用者明示)**:台灣中文語境沒有合適對應詞時,直接用英文原文並
+附註說明,不要生造中文譯名。
+
+**Why**:共同語言降低溝通摩擦。對岸用語與生造譯名觸發違和感;代理人速記則來自
+模型的脈絡自我增強——一旦某速記在對話早期出現,後續生成傾向沿用並加深它,
+單靠「請用自然中文」的指示每次都要對抗整個上文累積的慣性,所以需要迴圈外的
+固定語言審查段作為打斷點。
+
+**How to apply**:輸出任何書面中文前對照本表與構詞模式;技術內容完成後跑第二段
+語言審查。遇到新的技術詞彙先判斷台灣是否有慣用譯名,沒有就用原文加一句說明。
+使用者再校正新詞或新句時,更新本表。
+
+exec
+/bin/zsh -lc "cat CLAUDE.md; cat AGENTS.md; git status --porcelain; git rev-parse HEAD; git log --format=fuller 929c646..c78120d; git diff --stat 929c646 c78120d; git ls-tree -r --name-only 7ad8e0d | rg 'plan|agents-scan'" in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+# CLAUDE.md - Project Guidelines
+
+## No Regressions Policy
+
+- **NEVER** break existing features when implementing new ones.
+- Before committing, verify ALL existing features still work — not just the new changes.
+- Run the build (`pnpm run compile`) to confirm compilation succeeds.
+- When modifying shared code (stores, IPC handlers, types), trace all consumers to ensure nothing breaks.
+
+## Package Management
+
+- This repository uses **pnpm**. Do not use `npm install`, `npm ci`, or `npx` for project workflows.
+- The pinned package manager is declared in `package.json` (`packageManager`: `pnpm@10.33.2`).
+- Use `pnpm install --frozen-lockfile` for reproducible installs.
+- Use `pnpm exec <tool>` instead of `npx <tool>`.
+- Keep `pnpm-lock.yaml` committed and do not reintroduce `package-lock.json`.
+- pnpm v10 blocks dependency lifecycle scripts unless explicitly allowed; required build-script packages are listed under `pnpm.onlyBuiltDependencies` in `package.json`.
+- Standard verification commands:
+  - `pnpm exec tsc --noEmit --pretty false`
+  - `pnpm run compile`
+  - `pnpm run test:sidecar`
+  - `pnpm run check:tauri-rust`
+  - `pnpm run test:tauri-rust`
+  - For local packaging verification without macOS signing/notarization: `pnpm run tauri:build:debug`
+
+## Logging
+
+- **Frontend (renderer)**: Use `window.batAppAPI.debug.log(...)` instead of `console.log()`. This sends logs to the Tauri host logger, which writes to disk.
+- **Backend (Tauri/Rust)**: Use the project Rust logging/debug helpers so logs are persisted.
+- Do NOT use `console.log()` for debugging — use the logger so logs are persisted and visible in the log file.
+- **Log file location**:
+  - Tauri writes renderer/Rust logs to `<app-data>/logs/debug.log` and sidecar logs to `<app-data>/logs/sidecar.log`.
+  - macOS fresh Tauri install: `~/Library/Application Support/com.tonyq.better-agent-terminal/logs/debug.log`
+  - macOS existing Electron migration: `~/Library/Application Support/BetterAgentTerminal/logs/debug.log`
+  - Windows fresh Tauri install: `%APPDATA%\com.tonyq.better-agent-terminal\logs\debug.log`
+  - Linux fresh Tauri install: `~/.local/share/com.tonyq.better-agent-terminal/logs/debug.log` or the platform-resolved Tauri app data dir.
+  - `BAT_TAURI_DATA_DIR` overrides the app data directory in dev/tests.
+  - In the app, Settings → Open Logs Folder opens the active logs directory.
+
+## Sub-agent / Active Tasks Tracking
+
+- The Claude Agent SDK does **NOT** reliably emit `task_started` / `task_progress` / `task_notification` system messages.
+- We track Agent/Task tools from `tool_use` blocks directly in `session.activeTasks` (in `claude-agent-manager.ts`).
+- `stopTask()` falls back to using `toolUseId` as `task_id` when no mapping exists.
+- Tool results for Agent/Task must clean up `activeTasks` entries.
+
+## React Rendering
+
+- Use `flushSync` from `react-dom` for Agent/Task tool state changes (`setMessages` in `onToolUse` and `onToolResult`) to prevent rendering delays from React 18 batching during streaming.
+- Do NOT use `flushSync` for regular tool calls — only for state changes that affect the active tasks bar visibility.
+
+## Status Line
+
+- Our status line implementation is superior to external alternatives (e.g., ccstatusline). Do not replace it.
+- 15 configurable items (see `STATUSLINE_ITEMS` in `renderer/src/types/index.ts`) with custom colors, zone alignment, and template-based config.
+- Usage polling: Chrome session key (primary, lenient rate limits) → OAuth fallback (strict rate limits).
+
+## Remote State Ownership
+
+- Remote mode is host-owned by default. Except for purely local presentation state, clients do not own remote state.
+- Message filters are client-only presentation state and may stay local because they do not change host data.
+- All other remote actions must be sent to the host, and the client should render the host response or host broadcast reflection.
+- When a remote client requests a mutation, the host applies or rejects it first, then returns the result and broadcasts canonical shared-state changes to every connected client.
+- Avoid client-side optimistic final state for remote workflows. Loading/pending UI is fine while waiting for host confirmation.
+
+## Git Workflow
+
+- Do **NOT** auto-create a branch before committing. Commit directly to the current branch (including `main`) unless the user explicitly asks for a branch or PR. This overrides the default "branch first on the default branch" behavior.
+- Still only commit/push when the user asks.
+
+## Release
+
+- `package.json` 與 `src-tauri/tauri.conf.json` 的 committed version 固定維持 `0.0.1-dev`。
+- 發版時只建立 / push tag；不要 commit release version bump。GitHub Actions 會從 tag 注入實際 build 版本。
+- **說法對應**：下面每一組都是指同一個動作，直接執行，不要反問要哪一種。
+  - 「發布測試版」/「測試版」/「預覽版」/「發 pre」/ `release a pre tag version` / `release new pre tag version` → **預覽版**流程
+  - 「發布正式版」/「正式版」/「發正式」/ `release a tag version` / `release new tag version` → **正式版**流程
+- **正式版**: 建立 tag 並 push
+  - 最新 tag 是正式版時：遞增 patch 版號。例：`v2.2.27` → `v2.2.28`
+  - 最新 tag 是 `-pre` 時：**直接用它的版號，不要再遞增**。例：`v2.2.28-pre.3` → `v2.2.28`
+    - `-pre.N` 是「X 的預覽」，所以轉正式就是 X 本身。遞增會跳號並讓那些預覽變成從未發布過的版本。
+- **預覽版**: `release new pre tag version` → 基於最新 tag 遞增 patch 版號，加 `-pre.1` 後綴
+  - 例：目前 `v2.2.27` → 建立 `v2.2.28-pre.1`
+  - 若已有 `v2.2.28-pre.1` → 建立 `v2.2.28-pre.2`
+- Tag 含 `-pre` 時 GitHub Release 自動標為 Pre-release，不更新 Homebrew tap
+- Tag 不含 `-pre` 時為正式版，更新 Homebrew tap
+# AGENTS.md - Project Guidelines
+
+Follow the project guidance in `CLAUDE.md`. The most important operational notes are repeated here for agents that load `AGENTS.md` first.
+
+## Package Management
+
+- This repository uses **pnpm**. Do not use `npm install`, `npm ci`, or `npx` for project workflows.
+- The pinned package manager is declared in `package.json` (`packageManager`: `pnpm@10.33.2`).
+- Use `pnpm install --frozen-lockfile` for reproducible installs.
+- Use `pnpm exec <tool>` instead of `npx <tool>`.
+- Keep `pnpm-lock.yaml` committed and do not reintroduce `package-lock.json`.
+- pnpm v10 blocks dependency lifecycle scripts unless explicitly allowed; required build-script packages are listed under `pnpm.onlyBuiltDependencies` in `package.json`.
+
+## Verification
+
+- Run `pnpm exec tsc --noEmit --pretty false` for type checking.
+- Run `pnpm run compile` for the standard build check.
+- Run `pnpm run test:sidecar` when touching Node sidecar resolution or runtime startup.
+- Run `pnpm run check:tauri-rust` when touching Rust/Tauri runtime code. Run `pnpm run test:tauri-rust` when touching Rust behavior covered by unit tests; the Windows test harness includes the required Common Controls v6 activation manifest.
+- For local packaging verification without macOS signing/notarization, run:
+  - `pnpm run tauri:build:debug`
+
+## Project Rules
+
+- Do not replace the built-in status line implementation.
+- Renderer logs should use `window.batAppAPI.debug.log(...)`; Tauri/backend logs should use the project logger/debug helpers.
+- Tauri logs live under `<app-data>/logs/`: renderer/Rust logs in `debug.log`, sidecar logs in `sidecar.log`. On macOS fresh Tauri installs this is usually `~/Library/Application Support/com.tonyq.better-agent-terminal/logs/debug.log`; existing Electron migrations may use `~/Library/Application Support/BetterAgentTerminal/logs/debug.log`. `BAT_TAURI_DATA_DIR` overrides this in dev/tests.
+- When modifying shared code such as stores, IPC handlers, or shared types, trace consumers before committing.
+
+## IPC Compatibility
+
+- Treat renderer-facing IPC as a compatibility contract. Existing `host.*`, `window.batAppAPI.*`, and event names/signatures should be additive-only unless a task explicitly includes a coordinated migration.
+- Do not rename or reshape existing agent events such as `claude:message`, `claude:stream`, `claude:status`, `claude:history`, `claude:resume-loading`, `claude:result`, or `claude:turn-end`; new runtimes must adapt to those event shapes.
+- Tauri/Rust runtime work should route behind the existing host API when possible. For example, a Rust Codex runtime may handle `claude_start_session` / `claude_send_message` internally for Codex sessions, but the renderer should keep calling the existing `host.claude.*` methods.
+- New IPC commands or events may be added for capabilities, diagnostics, metrics, or explicitly new UI features, but they must not be required to keep existing UI workflows functioning.
+- Keep runtime ownership per session explicit. A session should be owned by either Rust or the Node sidecar for its lifecycle; avoid mixing Rust and Node responses for the same running session except through deliberate fallback at session start.
+- Fallback should happen below the renderer contract. If Rust cannot handle a Codex capability yet, route or degrade inside Tauri/sidecar code without forcing renderer callsite changes.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-JENjIdeV' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-SXj79mWX' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-iS4pBYAp' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-9az3QsaK' (errno=Operation not permitted)
+c78120d5f311cadd9862d9d3e6cb35e4404cf03a
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-AcOfffPp' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-k6htwm5C' (errno=Operation not permitted)
+commit c78120d5f311cadd9862d9d3e6cb35e4404cf03a
+Author:     eason_tseng <slam0504@gmail.com>
+AuthorDate: Thu Dec 3 17:26:44 2026 +0800
+Commit:     eason_tseng <slam0504@gmail.com>
+CommitDate: Thu Dec 3 17:26:44 2026 +0800
+
+    test: narrow login deadline test comment per review r1
+    
+    Limit the comment wording to what the std docs support: WouldBlock is
+    usually reported on Unix and TimedOut may be reported on Windows, and
+    the acceptance of both kinds is stated only for the production read
+    loops (handle_client and accept_websocket_tls). Comment-only change.
+    
+    Also correct the message of the previous commit (213a434): it said the
+    test failed on macOS and Linux. The failure was only observed on macOS;
+    the Linux behavior is inferred from platform semantics and was not
+    tested.
+    
+    Refs: agents-scan-test-plan-v2
+    Phase: agents-scan-test-p2
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+commit 213a434844774f69f6e5100d6f0ce6a8bd220ef8
+Author:     eason_tseng <slam0504@gmail.com>
+AuthorDate: Thu Dec 3 17:19:49 2026 +0800
+Commit:     eason_tseng <slam0504@gmail.com>
+CommitDate: Thu Dec 3 17:19:49 2026 +0800
+
+    test: accept WouldBlock or TimedOut when the login deadline expires mid-read
+    
+    Unix socket read timeouts report WouldBlock when the deadline expires during a read, so the test failed on macOS and Linux while keeping the absolute-deadline and clear-after-auth intent.
+    
+    Refs: agents-scan-test-plan-v2
+    Phase: agents-scan-test-p2
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-EBnOp96x' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-imGgbTxP' (errno=Operation not permitted)
+ src-tauri/src/remote_server.rs | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-TmYNfoK6' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-qY6gkaH1' (errno=Operation not permitted)
+docs/plans/2026-12-03-agents-scan-test.md
+plans/auto-update-plan.md
+plans/claude-channel-agent-plan.md
+plans/claude-cli-transcript-agent-plan.md
+plans/headless-server-decouple.md
+plans/headless-server-resource-guardrails.md
+plans/mailroom-delivery-plan.md
+plans/mobile-terminal-viewport-mode.md
+plans/runtime-setup-install-plan.md
+plans/tauri-completion-plan.md
+plans/tauri-migration-plan.md
+plans/websocket.md
+plans/workspace-archive-sort.md
+
+exec
+/bin/zsh -lc "cat /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/test-c78120d-run1-exit0.log /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/test-c78120d-run2-exit0.log /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/test-c78120d-run3-exit0.log /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/diff-c78120d-exit0.log /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/status-c78120d-exit0.log; rg -n 'running|test result|exit|UnexpectedEof|FAILED|target/' /Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/{single-x20-213a434,reverse-deadline-none-213a434,headless-full-213a434,check-tauri-rust-213a434,desktop-remote_server-213a434,build-single-213a434}.log" in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> crates/bat-filesystem/src/lib.rs:102:10
+    |
+102 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+102 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+102 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: `bat-filesystem` (lib) generated 1 warning (run `cargo fix --lib -p bat-filesystem` to apply 1 suggestion)
+warning: function `home_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:162:4
+    |
+162 | fn home_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `claude_config_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:172:4
+    |
+172 | fn claude_config_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: `bat-accounts` (lib) generated 2 warnings
+   Compiling better-agent-terminal v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p2/src-tauri)
+warning: unused import: `linux_wayland`
+  --> src/lib.rs:12:28
+   |
+12 |     electron_safe_storage, linux_wayland, log_file, native_keyring, network_addresses, path_guard,
+   |                            ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `spawn`
+  --> src/async_rt.rs:19:23
+   |
+19 | pub use tokio::task::{spawn, spawn_blocking};
+   |                       ^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/codex_app_server.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/codex_auth.rs:17:5
+   |
+17 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/commands/app.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_client::RustRemoteClientState`
+  --> src/commands/app.rs:11:5
+   |
+11 | use crate::remote_client::RustRemoteClientState;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/commands/claude.rs:14:5
+   |
+14 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `active_codex_home`
+  --> src/commands/claude.rs:16:5
+   |
+16 |     active_codex_home, is_codex_agent_preset_id, should_handle_codex, CodexAppServerState,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::commands::profile as profile_cmd`
+  --> src/commands/claude.rs:20:5
+   |
+20 | use crate::commands::profile as profile_cmd;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_client::RustRemoteClientState`
+  --> src/commands/claude.rs:24:5
+   |
+24 | use crate::remote_client::RustRemoteClientState;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_core::remote_agent_channel`
+  --> src/commands/claude.rs:25:5
+   |
+25 | use crate::remote_core::remote_agent_channel;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `json`
+  --> src/commands/github.rs:26:18
+   |
+26 | use serde_json::{json, Value};
+   |                  ^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/remote_server.rs:2:5
+  |
+2 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `app as app_cmd`
+ --> src/remote_server.rs:8:25
+  |
+8 |     agent as agent_cmd, app as app_cmd, claude as claude_cmd, fs as fs_cmd, git as git_cmd,
+  |                         ^^^^^^^^^^^^^^
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> src/remote_server.rs:251:10
+    |
+251 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+251 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+251 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: variable does not need to be mutable
+    --> src/commands/notification.rs:1151:64
+     |
+1151 | pub fn add_entry(app: &HostContext, state: &NotificationState, mut entry: NotificationEntry) {
+     |                                                                ----^^^^^
+     |                                                                |
+     |                                                                help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `login_cancel` is never read
+   --> src/codex_app_server.rs:362:5
+    |
+339 | struct CodexInner {
+    |        ---------- field in this struct
+...
+362 |     login_cancel: AtomicBool,
+    |     ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `snapshot_active_identity_on_exit` is never used
+    --> src/codex_app_server.rs:1221:8
+     |
+1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `run_codex_login` is never used
+    --> src/codex_app_server.rs:1519:4
+     |
+1519 | fn run_codex_login(
+     |    ^^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> src/codex_app_server.rs:3788:12
+     |
+3113 | impl CodexAppServerState {
+     | ------------------------ methods in this implementation
+...
+3788 |     pub fn init_unified_on_startup(&self, app: &HostContext) {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+3807 |     pub fn unified_status(&self, app: &HostContext) -> Value {
+     |            ^^^^^^^^^^^^^^
+...
+3821 |     pub fn unified_migrate(&self, app: &HostContext) -> Result<Value, String> {
+     |            ^^^^^^^^^^^^^^^
+...
+3859 |     pub fn account_login(
+     |            ^^^^^^^^^^^^^
+...
+4258 |     pub fn account_login_cancel(&self) -> Value {
+     |            ^^^^^^^^^^^^^^^^^^^^
+...
+4263 |     pub fn account_capture_current(
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+4294 |     pub fn account_remove_unified(
+     |            ^^^^^^^^^^^^^^^^^^^^^^
+...
+5353 |     pub fn inject_context(
+     |            ^^^^^^^^^^^^^^
+
+warning: static `ACTIVE_PROFILE_RESTORE_DONE` is never used
+  --> src/commands/app.rs:55:8
+   |
+55 | static ACTIVE_PROFILE_RESTORE_DONE: OnceLock<Mutex<bool>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `PROFILE_CLOSE_PROMPTS` is never used
+  --> src/commands/app.rs:56:8
+   |
+56 | static PROFILE_CLOSE_PROMPTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `PROFILE_CLOSE_ALLOWED` is never used
+  --> src/commands/app.rs:57:8
+   |
+57 | static PROFILE_CLOSE_ALLOWED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_APP_TIMEOUT` is never used
+  --> src/commands/app.rs:58:7
+   |
+58 | const REMOTE_APP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+   |       ^^^^^^^^^^^^^^^^^^
+
+warning: function `active_profile_restore_done` is never used
+   --> src/commands/app.rs:108:4
+    |
+108 | fn active_profile_restore_done() -> &'static Mutex<bool> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `profile_close_prompts` is never used
+   --> src/commands/app.rs:112:4
+    |
+112 | fn profile_close_prompts() -> &'static Mutex<HashSet<String>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `profile_close_allowed` is never used
+   --> src/commands/app.rs:116:4
+    |
+116 | fn profile_close_allowed() -> &'static Mutex<HashSet<String>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `mark_profile_close_prompt_pending` is never used
+   --> src/commands/app.rs:120:4
+    |
+120 | fn mark_profile_close_prompt_pending(window_id: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clear_profile_close_prompt_pending` is never used
+   --> src/commands/app.rs:127:4
+    |
+127 | fn clear_profile_close_prompt_pending(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `allow_profile_window_close` is never used
+   --> src/commands/app.rs:131:4
+    |
+131 | fn allow_profile_window_close(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `take_profile_window_close_allowed` is never used
+   --> src/commands/app.rs:138:4
+    |
+138 | fn take_profile_window_close_allowed(window_id: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clear_profile_window_close_state` is never used
+   --> src/commands/app.rs:142:4
+    |
+142 | fn clear_profile_window_close_state(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `AUTH_LOGIN_TIMEOUT` is never used
+  --> src/commands/claude.rs:57:7
+   |
+57 | const AUTH_LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
+   |       ^^^^^^^^^^^^^^^^^^
+
+warning: function `call` is never used
+   --> src/commands/claude.rs:108:4
+    |
+108 | fn call(
+    |    ^^^^
+
+warning: function `option_field` is never used
+   --> src/commands/claude.rs:180:4
+    |
+180 | fn option_field(options: &Option<Value>, key: &str) -> Value {
+    |    ^^^^^^^^^^^^
+
+warning: function `account_error` is never used
+   --> src/commands/claude.rs:194:4
+    |
+194 | fn account_error(err: impl std::fmt::Display) -> BridgeError {
+    |    ^^^^^^^^^^^^^
+
+warning: function `open_login_url` is never used
+   --> src/commands/claude.rs:589:4
+    |
+589 | fn open_login_url(_app: &HostContext, _url: &str) -> Result<(), String> {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `log_auth_line` is never used
+   --> src/commands/claude.rs:597:4
+    |
+597 | fn log_auth_line(app: &HostContext, message: &str) {
+    |    ^^^^^^^^^^^^^
+
+warning: function `auth_logout_native` is never used
+   --> src/commands/claude.rs:783:15
+    |
+783 | pub(crate) fn auth_logout_native(app: &HostContext) -> Value {
+    |               ^^^^^^^^^^^^^^^^^^
+
+warning: function `login_success` is never used
+    --> src/commands/claude.rs:2563:4
+     |
+2563 | fn login_success(value: &Value) -> bool {
+     |    ^^^^^^^^^^^^^
+
+warning: function `emit_codex_route_metric` is never used
+    --> src/commands/claude.rs:2604:4
+     |
+2604 | fn emit_codex_route_metric(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `is_codex_worktree_options` is never used
+    --> src/commands/claude.rs:2626:4
+     |
+2626 | fn is_codex_worktree_options(options: &Option<Value>) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `prepare_codex_worktree_options` is never used
+    --> src/commands/claude.rs:2682:10
+     |
+2682 | async fn prepare_codex_worktree_options(
+     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> src/commands/claude.rs:2800:14
+     |
+2760 | impl ClaudeRuntimeRouter {
+     | ------------------------ methods in this implementation
+...
+2800 |     async fn start_session(
+     |              ^^^^^^^^^^^^^
+...
+2904 |     async fn stop_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+2917 |     async fn abort_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+2946 |     async fn interrupt_turn(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^
+...
+2972 |     async fn stop_task(&self, session_id: String, task_id: String) -> Result<bool, BridgeError> {
+     |              ^^^^^^^^^
+...
+2999 |     async fn reload_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^
+...
+3010 |     async fn reset_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+3032 |     async fn resume_session(
+     |              ^^^^^^^^^^^^^^
+...
+3162 |     async fn client_resume(
+     |              ^^^^^^^^^^^^^
+...
+3194 |     fn routes_to_codex(&self, session_id: &str, agent_preset: Option<&str>) -> bool {
+     |        ^^^^^^^^^^^^^^^
+...
+3198 |     fn supported_models(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^
+...
+3205 |     fn supported_efforts(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^
+...
+3212 |     fn supported_codex_sandbox_modes(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3219 |     fn supported_codex_approval_policies(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3226 |     async fn supported_commands(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^^^
+...
+3244 |     async fn supported_agents(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^
+...
+3262 |     async fn account_info(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+3276 |     async fn session_state(
+     |              ^^^^^^^^^^^^^
+...
+3310 |     async fn session_meta(
+     |              ^^^^^^^^^^^^
+...
+3334 |     async fn context_usage(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+3355 |     async fn set_auto_continue(
+     |              ^^^^^^^^^^^^^^^^^
+...
+3376 |     async fn get_auto_continue(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^^
+...
+3393 |     async fn set_permission_mode(
+     |              ^^^^^^^^^^^^^^^^^^^
+...
+3414 |     async fn set_codex_sandbox_mode(
+     |              ^^^^^^^^^^^^^^^^^^^^^^
+...
+3440 |     async fn set_codex_approval_policy(
+     |              ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3466 |     async fn fork_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+3478 |     async fn fetch_subagent_messages(
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+...
+3494 |     async fn rewind_to_prompt(
+     |              ^^^^^^^^^^^^^^^^
+...
+3510 |     async fn resolve_permission(
+     |              ^^^^^^^^^^^^^^^^^^
+...
+3535 |     async fn resolve_ask_user(
+     |              ^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_FS_TIMEOUT` is never used
+  --> src/commands/fs.rs:19:7
+   |
+19 | const REMOTE_FS_TIMEOUT: Duration = Duration::from_secs(15);
+   |       ^^^^^^^^^^^^^^^^^
+
+warning: function `from_remote_value` is never used
+  --> src/commands/fs.rs:67:4
+   |
+67 | fn from_remote_value<T>(value: Value) -> Result<T, String>
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: function `stream_local_file_to_host` is never used
+   --> src/commands/fs.rs:354:4
+    |
+354 | fn stream_local_file_to_host(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `stream_host_file_to_local` is never used
+   --> src/commands/fs.rs:551:4
+    |
+551 | fn stream_host_file_to_local(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_GITHUB_TIMEOUT` is never used
+  --> src/commands/github.rs:32:7
+   |
+32 | const REMOTE_GITHUB_TIMEOUT: Duration = Duration::from_secs(30);
+   |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `from_remote_value` is never used
+  --> src/commands/github.rs:75:4
+   |
+75 | fn from_remote_value<T>(value: Value) -> Result<T, String>
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: function `extension_for_mime` is never used
+  --> src/commands/image.rs:45:4
+   |
+45 | fn extension_for_mime(mime: &str) -> &'static str {
+   |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `register_agent_session_from_options` is never used
+   --> src/commands/notification.rs:459:8
+    |
+459 | pub fn register_agent_session_from_options(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `unregister_agent_session` is never used
+   --> src/commands/notification.rs:730:8
+    |
+730 | pub fn unregister_agent_session(app: &HostContext, session_id: &str) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `get_agent_session_cwd` is never used
+   --> src/commands/notification.rs:738:8
+    |
+738 | pub fn get_agent_session_cwd(app: &HostContext, session_id: &str) -> Option<String> {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_agent_session_auto_continue` is never used
+   --> src/commands/notification.rs:942:8
+    |
+942 | pub fn set_agent_session_auto_continue(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `get_agent_session_auto_continue` is never used
+   --> src/commands/notification.rs:968:8
+    |
+968 | pub fn get_agent_session_auto_continue(app: &HostContext, session_id: &str) -> Option<Value> {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_permission_mode` is never used
+   --> src/commands/notification.rs:980:8
+    |
+980 | pub fn update_agent_session_permission_mode(app: &HostContext, session_id: &str, mode: &str) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_model` is never used
+   --> src/commands/notification.rs:989:8
+    |
+989 | pub fn update_agent_session_model(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_effort` is never used
+    --> src/commands/notification.rs:1006:8
+     |
+1006 | pub fn update_agent_session_effort(app: &HostContext, session_id: &str, effort: &str) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_agent_session_resting` is never used
+    --> src/commands/notification.rs:1010:8
+     |
+1010 | pub fn set_agent_session_resting(app: &HostContext, session_id: &str, resting: bool) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_meta_field` is never used
+    --> src/commands/notification.rs:1020:4
+     |
+1020 | fn update_agent_session_meta_field(app: &HostContext, session_id: &str, key: &str, value: Value) {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `resize_pty_session_from_desktop` is never used
+   --> src/commands/pty.rs:406:15
+    |
+406 | pub(crate) fn resize_pty_session_from_desktop(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `kill_pty_session_with_exit` is never used
+   --> src/commands/pty.rs:455:15
+    |
+455 | pub(crate) fn kill_pty_session_with_exit(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `started_at` is never read
+  --> src/commands/remote_tunnel.rs:36:5
+   |
+30 | struct Tunnel {
+   |        ------ field in this struct
+...
+36 |     started_at: Instant,
+   |     ^^^^^^^^^^
+
+warning: function `stop_tunnels_for_key` is never used
+   --> src/commands/remote_tunnel.rs:452:8
+    |
+452 | pub fn stop_tunnels_for_key(app: &HostContext, state: &RemoteTunnelState, key: &str) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `stop_all_tunnels` is never used
+   --> src/commands/remote_tunnel.rs:463:8
+    |
+463 | pub fn stop_all_tunnels(app: &HostContext, state: &RemoteTunnelState) {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `ensure_worktree_for_session_native` is never used
+  --> src/commands/worktree.rs:31:8
+   |
+31 | pub fn ensure_worktree_for_session_native(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `0` is never read
+  --> src/event_hub.rs:29:9
+   |
+29 |     One(&'a str),
+   |     --- ^^^^^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+29 -     One(&'a str),
+29 +     One(()),
+   |
+
+warning: field `0` is never read
+  --> src/event_hub.rs:30:10
+   |
+30 |     Many(&'a [String]),
+   |     ---- ^^^^^^^^^^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+30 -     Many(&'a [String]),
+30 +     Many(()),
+   |
+
+warning: methods `test_connection` and `list_profiles` are never used
+   --> src/remote_client.rs:758:12
+    |
+220 | impl RustRemoteClientState {
+    | -------------------------- methods in this implementation
+...
+758 |     pub fn test_connection(
+    |            ^^^^^^^^^^^^^^^
+...
+779 |     pub fn list_profiles(
+    |            ^^^^^^^^^^^^^
+
+warning: function `invoke_socket` is never used
+    --> src/remote_client.rs:1516:4
+     |
+1516 | fn invoke_socket(
+     |    ^^^^^^^^^^^^^
+
+warning: struct `RemoteConnectionInfo` is never constructed
+   --> src/remote_server.rs:200:12
+    |
+200 | pub struct RemoteConnectionInfo {
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `connection_info` and `rotate_token` are never used
+   --> src/remote_server.rs:524:12
+    |
+297 | impl RustRemoteServerState {
+    | -------------------------- methods in this implementation
+...
+524 |     pub fn connection_info(&self) -> Option<RemoteConnectionInfo> {
+    |            ^^^^^^^^^^^^^^^
+...
+540 |     pub fn rotate_token(&self, app: &HostContext) -> Result<Value, String> {
+    |            ^^^^^^^^^^^^
+
+warning: `better-agent-terminal` (lib test) generated 73 warnings (run `cargo fix --lib -p better-agent-terminal --tests` to apply 16 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.82s
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+
+running 1 test
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.35s
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> crates/bat-filesystem/src/lib.rs:102:10
+    |
+102 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+102 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+102 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: `bat-filesystem` (lib) generated 1 warning (run `cargo fix --lib -p bat-filesystem` to apply 1 suggestion)
+warning: function `home_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:162:4
+    |
+162 | fn home_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `claude_config_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:172:4
+    |
+172 | fn claude_config_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: `bat-accounts` (lib) generated 2 warnings
+warning: unused import: `linux_wayland`
+  --> src/lib.rs:12:28
+   |
+12 |     electron_safe_storage, linux_wayland, log_file, native_keyring, network_addresses, path_guard,
+   |                            ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `spawn`
+  --> src/async_rt.rs:19:23
+   |
+19 | pub use tokio::task::{spawn, spawn_blocking};
+   |                       ^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/codex_app_server.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/codex_auth.rs:17:5
+   |
+17 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/commands/app.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_client::RustRemoteClientState`
+  --> src/commands/app.rs:11:5
+   |
+11 | use crate::remote_client::RustRemoteClientState;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/commands/claude.rs:14:5
+   |
+14 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `active_codex_home`
+  --> src/commands/claude.rs:16:5
+   |
+16 |     active_codex_home, is_codex_agent_preset_id, should_handle_codex, CodexAppServerState,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::commands::profile as profile_cmd`
+  --> src/commands/claude.rs:20:5
+   |
+20 | use crate::commands::profile as profile_cmd;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_client::RustRemoteClientState`
+  --> src/commands/claude.rs:24:5
+   |
+24 | use crate::remote_client::RustRemoteClientState;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_core::remote_agent_channel`
+  --> src/commands/claude.rs:25:5
+   |
+25 | use crate::remote_core::remote_agent_channel;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `json`
+  --> src/commands/github.rs:26:18
+   |
+26 | use serde_json::{json, Value};
+   |                  ^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/remote_server.rs:2:5
+  |
+2 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `app as app_cmd`
+ --> src/remote_server.rs:8:25
+  |
+8 |     agent as agent_cmd, app as app_cmd, claude as claude_cmd, fs as fs_cmd, git as git_cmd,
+  |                         ^^^^^^^^^^^^^^
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> src/remote_server.rs:251:10
+    |
+251 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+251 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+251 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: variable does not need to be mutable
+    --> src/commands/notification.rs:1151:64
+     |
+1151 | pub fn add_entry(app: &HostContext, state: &NotificationState, mut entry: NotificationEntry) {
+     |                                                                ----^^^^^
+     |                                                                |
+     |                                                                help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `login_cancel` is never read
+   --> src/codex_app_server.rs:362:5
+    |
+339 | struct CodexInner {
+    |        ---------- field in this struct
+...
+362 |     login_cancel: AtomicBool,
+    |     ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `snapshot_active_identity_on_exit` is never used
+    --> src/codex_app_server.rs:1221:8
+     |
+1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `run_codex_login` is never used
+    --> src/codex_app_server.rs:1519:4
+     |
+1519 | fn run_codex_login(
+     |    ^^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> src/codex_app_server.rs:3788:12
+     |
+3113 | impl CodexAppServerState {
+     | ------------------------ methods in this implementation
+...
+3788 |     pub fn init_unified_on_startup(&self, app: &HostContext) {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+3807 |     pub fn unified_status(&self, app: &HostContext) -> Value {
+     |            ^^^^^^^^^^^^^^
+...
+3821 |     pub fn unified_migrate(&self, app: &HostContext) -> Result<Value, String> {
+     |            ^^^^^^^^^^^^^^^
+...
+3859 |     pub fn account_login(
+     |            ^^^^^^^^^^^^^
+...
+4258 |     pub fn account_login_cancel(&self) -> Value {
+     |            ^^^^^^^^^^^^^^^^^^^^
+...
+4263 |     pub fn account_capture_current(
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+4294 |     pub fn account_remove_unified(
+     |            ^^^^^^^^^^^^^^^^^^^^^^
+...
+5353 |     pub fn inject_context(
+     |            ^^^^^^^^^^^^^^
+
+warning: static `ACTIVE_PROFILE_RESTORE_DONE` is never used
+  --> src/commands/app.rs:55:8
+   |
+55 | static ACTIVE_PROFILE_RESTORE_DONE: OnceLock<Mutex<bool>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `PROFILE_CLOSE_PROMPTS` is never used
+  --> src/commands/app.rs:56:8
+   |
+56 | static PROFILE_CLOSE_PROMPTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `PROFILE_CLOSE_ALLOWED` is never used
+  --> src/commands/app.rs:57:8
+   |
+57 | static PROFILE_CLOSE_ALLOWED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_APP_TIMEOUT` is never used
+  --> src/commands/app.rs:58:7
+   |
+58 | const REMOTE_APP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+   |       ^^^^^^^^^^^^^^^^^^
+
+warning: function `active_profile_restore_done` is never used
+   --> src/commands/app.rs:108:4
+    |
+108 | fn active_profile_restore_done() -> &'static Mutex<bool> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `profile_close_prompts` is never used
+   --> src/commands/app.rs:112:4
+    |
+112 | fn profile_close_prompts() -> &'static Mutex<HashSet<String>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `profile_close_allowed` is never used
+   --> src/commands/app.rs:116:4
+    |
+116 | fn profile_close_allowed() -> &'static Mutex<HashSet<String>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `mark_profile_close_prompt_pending` is never used
+   --> src/commands/app.rs:120:4
+    |
+120 | fn mark_profile_close_prompt_pending(window_id: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clear_profile_close_prompt_pending` is never used
+   --> src/commands/app.rs:127:4
+    |
+127 | fn clear_profile_close_prompt_pending(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `allow_profile_window_close` is never used
+   --> src/commands/app.rs:131:4
+    |
+131 | fn allow_profile_window_close(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `take_profile_window_close_allowed` is never used
+   --> src/commands/app.rs:138:4
+    |
+138 | fn take_profile_window_close_allowed(window_id: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clear_profile_window_close_state` is never used
+   --> src/commands/app.rs:142:4
+    |
+142 | fn clear_profile_window_close_state(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `AUTH_LOGIN_TIMEOUT` is never used
+  --> src/commands/claude.rs:57:7
+   |
+57 | const AUTH_LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
+   |       ^^^^^^^^^^^^^^^^^^
+
+warning: function `call` is never used
+   --> src/commands/claude.rs:108:4
+    |
+108 | fn call(
+    |    ^^^^
+
+warning: function `option_field` is never used
+   --> src/commands/claude.rs:180:4
+    |
+180 | fn option_field(options: &Option<Value>, key: &str) -> Value {
+    |    ^^^^^^^^^^^^
+
+warning: function `account_error` is never used
+   --> src/commands/claude.rs:194:4
+    |
+194 | fn account_error(err: impl std::fmt::Display) -> BridgeError {
+    |    ^^^^^^^^^^^^^
+
+warning: function `open_login_url` is never used
+   --> src/commands/claude.rs:589:4
+    |
+589 | fn open_login_url(_app: &HostContext, _url: &str) -> Result<(), String> {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `log_auth_line` is never used
+   --> src/commands/claude.rs:597:4
+    |
+597 | fn log_auth_line(app: &HostContext, message: &str) {
+    |    ^^^^^^^^^^^^^
+
+warning: function `auth_logout_native` is never used
+   --> src/commands/claude.rs:783:15
+    |
+783 | pub(crate) fn auth_logout_native(app: &HostContext) -> Value {
+    |               ^^^^^^^^^^^^^^^^^^
+
+warning: function `login_success` is never used
+    --> src/commands/claude.rs:2563:4
+     |
+2563 | fn login_success(value: &Value) -> bool {
+     |    ^^^^^^^^^^^^^
+
+warning: function `emit_codex_route_metric` is never used
+    --> src/commands/claude.rs:2604:4
+     |
+2604 | fn emit_codex_route_metric(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `is_codex_worktree_options` is never used
+    --> src/commands/claude.rs:2626:4
+     |
+2626 | fn is_codex_worktree_options(options: &Option<Value>) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `prepare_codex_worktree_options` is never used
+    --> src/commands/claude.rs:2682:10
+     |
+2682 | async fn prepare_codex_worktree_options(
+     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> src/commands/claude.rs:2800:14
+     |
+2760 | impl ClaudeRuntimeRouter {
+     | ------------------------ methods in this implementation
+...
+2800 |     async fn start_session(
+     |              ^^^^^^^^^^^^^
+...
+2904 |     async fn stop_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+2917 |     async fn abort_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+2946 |     async fn interrupt_turn(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^
+...
+2972 |     async fn stop_task(&self, session_id: String, task_id: String) -> Result<bool, BridgeError> {
+     |              ^^^^^^^^^
+...
+2999 |     async fn reload_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^
+...
+3010 |     async fn reset_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+3032 |     async fn resume_session(
+     |              ^^^^^^^^^^^^^^
+...
+3162 |     async fn client_resume(
+     |              ^^^^^^^^^^^^^
+...
+3194 |     fn routes_to_codex(&self, session_id: &str, agent_preset: Option<&str>) -> bool {
+     |        ^^^^^^^^^^^^^^^
+...
+3198 |     fn supported_models(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^
+...
+3205 |     fn supported_efforts(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^
+...
+3212 |     fn supported_codex_sandbox_modes(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3219 |     fn supported_codex_approval_policies(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3226 |     async fn supported_commands(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^^^
+...
+3244 |     async fn supported_agents(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^
+...
+3262 |     async fn account_info(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+3276 |     async fn session_state(
+     |              ^^^^^^^^^^^^^
+...
+3310 |     async fn session_meta(
+     |              ^^^^^^^^^^^^
+...
+3334 |     async fn context_usage(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+3355 |     async fn set_auto_continue(
+     |              ^^^^^^^^^^^^^^^^^
+...
+3376 |     async fn get_auto_continue(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^^
+...
+3393 |     async fn set_permission_mode(
+     |              ^^^^^^^^^^^^^^^^^^^
+...
+3414 |     async fn set_codex_sandbox_mode(
+     |              ^^^^^^^^^^^^^^^^^^^^^^
+...
+3440 |     async fn set_codex_approval_policy(
+     |              ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3466 |     async fn fork_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+3478 |     async fn fetch_subagent_messages(
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+...
+3494 |     async fn rewind_to_prompt(
+     |              ^^^^^^^^^^^^^^^^
+...
+3510 |     async fn resolve_permission(
+     |              ^^^^^^^^^^^^^^^^^^
+...
+3535 |     async fn resolve_ask_user(
+     |              ^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_FS_TIMEOUT` is never used
+  --> src/commands/fs.rs:19:7
+   |
+19 | const REMOTE_FS_TIMEOUT: Duration = Duration::from_secs(15);
+   |       ^^^^^^^^^^^^^^^^^
+
+warning: function `from_remote_value` is never used
+  --> src/commands/fs.rs:67:4
+   |
+67 | fn from_remote_value<T>(value: Value) -> Result<T, String>
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: function `stream_local_file_to_host` is never used
+   --> src/commands/fs.rs:354:4
+    |
+354 | fn stream_local_file_to_host(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `stream_host_file_to_local` is never used
+   --> src/commands/fs.rs:551:4
+    |
+551 | fn stream_host_file_to_local(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_GITHUB_TIMEOUT` is never used
+  --> src/commands/github.rs:32:7
+   |
+32 | const REMOTE_GITHUB_TIMEOUT: Duration = Duration::from_secs(30);
+   |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `from_remote_value` is never used
+  --> src/commands/github.rs:75:4
+   |
+75 | fn from_remote_value<T>(value: Value) -> Result<T, String>
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: function `extension_for_mime` is never used
+  --> src/commands/image.rs:45:4
+   |
+45 | fn extension_for_mime(mime: &str) -> &'static str {
+   |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `register_agent_session_from_options` is never used
+   --> src/commands/notification.rs:459:8
+    |
+459 | pub fn register_agent_session_from_options(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `unregister_agent_session` is never used
+   --> src/commands/notification.rs:730:8
+    |
+730 | pub fn unregister_agent_session(app: &HostContext, session_id: &str) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `get_agent_session_cwd` is never used
+   --> src/commands/notification.rs:738:8
+    |
+738 | pub fn get_agent_session_cwd(app: &HostContext, session_id: &str) -> Option<String> {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_agent_session_auto_continue` is never used
+   --> src/commands/notification.rs:942:8
+    |
+942 | pub fn set_agent_session_auto_continue(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `get_agent_session_auto_continue` is never used
+   --> src/commands/notification.rs:968:8
+    |
+968 | pub fn get_agent_session_auto_continue(app: &HostContext, session_id: &str) -> Option<Value> {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_permission_mode` is never used
+   --> src/commands/notification.rs:980:8
+    |
+980 | pub fn update_agent_session_permission_mode(app: &HostContext, session_id: &str, mode: &str) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_model` is never used
+   --> src/commands/notification.rs:989:8
+    |
+989 | pub fn update_agent_session_model(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_effort` is never used
+    --> src/commands/notification.rs:1006:8
+     |
+1006 | pub fn update_agent_session_effort(app: &HostContext, session_id: &str, effort: &str) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_agent_session_resting` is never used
+    --> src/commands/notification.rs:1010:8
+     |
+1010 | pub fn set_agent_session_resting(app: &HostContext, session_id: &str, resting: bool) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_meta_field` is never used
+    --> src/commands/notification.rs:1020:4
+     |
+1020 | fn update_agent_session_meta_field(app: &HostContext, session_id: &str, key: &str, value: Value) {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `resize_pty_session_from_desktop` is never used
+   --> src/commands/pty.rs:406:15
+    |
+406 | pub(crate) fn resize_pty_session_from_desktop(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `kill_pty_session_with_exit` is never used
+   --> src/commands/pty.rs:455:15
+    |
+455 | pub(crate) fn kill_pty_session_with_exit(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `started_at` is never read
+  --> src/commands/remote_tunnel.rs:36:5
+   |
+30 | struct Tunnel {
+   |        ------ field in this struct
+...
+36 |     started_at: Instant,
+   |     ^^^^^^^^^^
+
+warning: function `stop_tunnels_for_key` is never used
+   --> src/commands/remote_tunnel.rs:452:8
+    |
+452 | pub fn stop_tunnels_for_key(app: &HostContext, state: &RemoteTunnelState, key: &str) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `stop_all_tunnels` is never used
+   --> src/commands/remote_tunnel.rs:463:8
+    |
+463 | pub fn stop_all_tunnels(app: &HostContext, state: &RemoteTunnelState) {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `ensure_worktree_for_session_native` is never used
+  --> src/commands/worktree.rs:31:8
+   |
+31 | pub fn ensure_worktree_for_session_native(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `0` is never read
+  --> src/event_hub.rs:29:9
+   |
+29 |     One(&'a str),
+   |     --- ^^^^^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+29 -     One(&'a str),
+29 +     One(()),
+   |
+
+warning: field `0` is never read
+  --> src/event_hub.rs:30:10
+   |
+30 |     Many(&'a [String]),
+   |     ---- ^^^^^^^^^^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+30 -     Many(&'a [String]),
+30 +     Many(()),
+   |
+
+warning: methods `test_connection` and `list_profiles` are never used
+   --> src/remote_client.rs:758:12
+    |
+220 | impl RustRemoteClientState {
+    | -------------------------- methods in this implementation
+...
+758 |     pub fn test_connection(
+    |            ^^^^^^^^^^^^^^^
+...
+779 |     pub fn list_profiles(
+    |            ^^^^^^^^^^^^^
+
+warning: function `invoke_socket` is never used
+    --> src/remote_client.rs:1516:4
+     |
+1516 | fn invoke_socket(
+     |    ^^^^^^^^^^^^^
+
+warning: struct `RemoteConnectionInfo` is never constructed
+   --> src/remote_server.rs:200:12
+    |
+200 | pub struct RemoteConnectionInfo {
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `connection_info` and `rotate_token` are never used
+   --> src/remote_server.rs:524:12
+    |
+297 | impl RustRemoteServerState {
+    | -------------------------- methods in this implementation
+...
+524 |     pub fn connection_info(&self) -> Option<RemoteConnectionInfo> {
+    |            ^^^^^^^^^^^^^^^
+...
+540 |     pub fn rotate_token(&self, app: &HostContext) -> Result<Value, String> {
+    |            ^^^^^^^^^^^^
+
+warning: `better-agent-terminal` (lib test) generated 73 warnings (run `cargo fix --lib -p better-agent-terminal --tests` to apply 16 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+
+running 1 test
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> crates/bat-filesystem/src/lib.rs:102:10
+    |
+102 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+102 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+102 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: `bat-filesystem` (lib) generated 1 warning (run `cargo fix --lib -p bat-filesystem` to apply 1 suggestion)
+warning: function `home_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:162:4
+    |
+162 | fn home_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `claude_config_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:172:4
+    |
+172 | fn claude_config_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: `bat-accounts` (lib) generated 2 warnings
+warning: unused import: `linux_wayland`
+  --> src/lib.rs:12:28
+   |
+12 |     electron_safe_storage, linux_wayland, log_file, native_keyring, network_addresses, path_guard,
+   |                            ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `spawn`
+  --> src/async_rt.rs:19:23
+   |
+19 | pub use tokio::task::{spawn, spawn_blocking};
+   |                       ^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/codex_app_server.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/codex_auth.rs:17:5
+   |
+17 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/commands/app.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_client::RustRemoteClientState`
+  --> src/commands/app.rs:11:5
+   |
+11 | use crate::remote_client::RustRemoteClientState;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/commands/claude.rs:14:5
+   |
+14 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `active_codex_home`
+  --> src/commands/claude.rs:16:5
+   |
+16 |     active_codex_home, is_codex_agent_preset_id, should_handle_codex, CodexAppServerState,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::commands::profile as profile_cmd`
+  --> src/commands/claude.rs:20:5
+   |
+20 | use crate::commands::profile as profile_cmd;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_client::RustRemoteClientState`
+  --> src/commands/claude.rs:24:5
+   |
+24 | use crate::remote_client::RustRemoteClientState;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_core::remote_agent_channel`
+  --> src/commands/claude.rs:25:5
+   |
+25 | use crate::remote_core::remote_agent_channel;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `json`
+  --> src/commands/github.rs:26:18
+   |
+26 | use serde_json::{json, Value};
+   |                  ^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/remote_server.rs:2:5
+  |
+2 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `app as app_cmd`
+ --> src/remote_server.rs:8:25
+  |
+8 |     agent as agent_cmd, app as app_cmd, claude as claude_cmd, fs as fs_cmd, git as git_cmd,
+  |                         ^^^^^^^^^^^^^^
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> src/remote_server.rs:251:10
+    |
+251 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+251 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+251 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: variable does not need to be mutable
+    --> src/commands/notification.rs:1151:64
+     |
+1151 | pub fn add_entry(app: &HostContext, state: &NotificationState, mut entry: NotificationEntry) {
+     |                                                                ----^^^^^
+     |                                                                |
+     |                                                                help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `login_cancel` is never read
+   --> src/codex_app_server.rs:362:5
+    |
+339 | struct CodexInner {
+    |        ---------- field in this struct
+...
+362 |     login_cancel: AtomicBool,
+    |     ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `snapshot_active_identity_on_exit` is never used
+    --> src/codex_app_server.rs:1221:8
+     |
+1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `run_codex_login` is never used
+    --> src/codex_app_server.rs:1519:4
+     |
+1519 | fn run_codex_login(
+     |    ^^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> src/codex_app_server.rs:3788:12
+     |
+3113 | impl CodexAppServerState {
+     | ------------------------ methods in this implementation
+...
+3788 |     pub fn init_unified_on_startup(&self, app: &HostContext) {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+3807 |     pub fn unified_status(&self, app: &HostContext) -> Value {
+     |            ^^^^^^^^^^^^^^
+...
+3821 |     pub fn unified_migrate(&self, app: &HostContext) -> Result<Value, String> {
+     |            ^^^^^^^^^^^^^^^
+...
+3859 |     pub fn account_login(
+     |            ^^^^^^^^^^^^^
+...
+4258 |     pub fn account_login_cancel(&self) -> Value {
+     |            ^^^^^^^^^^^^^^^^^^^^
+...
+4263 |     pub fn account_capture_current(
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+4294 |     pub fn account_remove_unified(
+     |            ^^^^^^^^^^^^^^^^^^^^^^
+...
+5353 |     pub fn inject_context(
+     |            ^^^^^^^^^^^^^^
+
+warning: static `ACTIVE_PROFILE_RESTORE_DONE` is never used
+  --> src/commands/app.rs:55:8
+   |
+55 | static ACTIVE_PROFILE_RESTORE_DONE: OnceLock<Mutex<bool>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `PROFILE_CLOSE_PROMPTS` is never used
+  --> src/commands/app.rs:56:8
+   |
+56 | static PROFILE_CLOSE_PROMPTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `PROFILE_CLOSE_ALLOWED` is never used
+  --> src/commands/app.rs:57:8
+   |
+57 | static PROFILE_CLOSE_ALLOWED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_APP_TIMEOUT` is never used
+  --> src/commands/app.rs:58:7
+   |
+58 | const REMOTE_APP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+   |       ^^^^^^^^^^^^^^^^^^
+
+warning: function `active_profile_restore_done` is never used
+   --> src/commands/app.rs:108:4
+    |
+108 | fn active_profile_restore_done() -> &'static Mutex<bool> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `profile_close_prompts` is never used
+   --> src/commands/app.rs:112:4
+    |
+112 | fn profile_close_prompts() -> &'static Mutex<HashSet<String>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `profile_close_allowed` is never used
+   --> src/commands/app.rs:116:4
+    |
+116 | fn profile_close_allowed() -> &'static Mutex<HashSet<String>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `mark_profile_close_prompt_pending` is never used
+   --> src/commands/app.rs:120:4
+    |
+120 | fn mark_profile_close_prompt_pending(window_id: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clear_profile_close_prompt_pending` is never used
+   --> src/commands/app.rs:127:4
+    |
+127 | fn clear_profile_close_prompt_pending(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `allow_profile_window_close` is never used
+   --> src/commands/app.rs:131:4
+    |
+131 | fn allow_profile_window_close(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `take_profile_window_close_allowed` is never used
+   --> src/commands/app.rs:138:4
+    |
+138 | fn take_profile_window_close_allowed(window_id: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clear_profile_window_close_state` is never used
+   --> src/commands/app.rs:142:4
+    |
+142 | fn clear_profile_window_close_state(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `AUTH_LOGIN_TIMEOUT` is never used
+  --> src/commands/claude.rs:57:7
+   |
+57 | const AUTH_LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
+   |       ^^^^^^^^^^^^^^^^^^
+
+warning: function `call` is never used
+   --> src/commands/claude.rs:108:4
+    |
+108 | fn call(
+    |    ^^^^
+
+warning: function `option_field` is never used
+   --> src/commands/claude.rs:180:4
+    |
+180 | fn option_field(options: &Option<Value>, key: &str) -> Value {
+    |    ^^^^^^^^^^^^
+
+warning: function `account_error` is never used
+   --> src/commands/claude.rs:194:4
+    |
+194 | fn account_error(err: impl std::fmt::Display) -> BridgeError {
+    |    ^^^^^^^^^^^^^
+
+warning: function `open_login_url` is never used
+   --> src/commands/claude.rs:589:4
+    |
+589 | fn open_login_url(_app: &HostContext, _url: &str) -> Result<(), String> {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `log_auth_line` is never used
+   --> src/commands/claude.rs:597:4
+    |
+597 | fn log_auth_line(app: &HostContext, message: &str) {
+    |    ^^^^^^^^^^^^^
+
+warning: function `auth_logout_native` is never used
+   --> src/commands/claude.rs:783:15
+    |
+783 | pub(crate) fn auth_logout_native(app: &HostContext) -> Value {
+    |               ^^^^^^^^^^^^^^^^^^
+
+warning: function `login_success` is never used
+    --> src/commands/claude.rs:2563:4
+     |
+2563 | fn login_success(value: &Value) -> bool {
+     |    ^^^^^^^^^^^^^
+
+warning: function `emit_codex_route_metric` is never used
+    --> src/commands/claude.rs:2604:4
+     |
+2604 | fn emit_codex_route_metric(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `is_codex_worktree_options` is never used
+    --> src/commands/claude.rs:2626:4
+     |
+2626 | fn is_codex_worktree_options(options: &Option<Value>) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `prepare_codex_worktree_options` is never used
+    --> src/commands/claude.rs:2682:10
+     |
+2682 | async fn prepare_codex_worktree_options(
+     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> src/commands/claude.rs:2800:14
+     |
+2760 | impl ClaudeRuntimeRouter {
+     | ------------------------ methods in this implementation
+...
+2800 |     async fn start_session(
+     |              ^^^^^^^^^^^^^
+...
+2904 |     async fn stop_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+2917 |     async fn abort_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+2946 |     async fn interrupt_turn(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^
+...
+2972 |     async fn stop_task(&self, session_id: String, task_id: String) -> Result<bool, BridgeError> {
+     |              ^^^^^^^^^
+...
+2999 |     async fn reload_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^
+...
+3010 |     async fn reset_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+3032 |     async fn resume_session(
+     |              ^^^^^^^^^^^^^^
+...
+3162 |     async fn client_resume(
+     |              ^^^^^^^^^^^^^
+...
+3194 |     fn routes_to_codex(&self, session_id: &str, agent_preset: Option<&str>) -> bool {
+     |        ^^^^^^^^^^^^^^^
+...
+3198 |     fn supported_models(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^
+...
+3205 |     fn supported_efforts(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^
+...
+3212 |     fn supported_codex_sandbox_modes(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3219 |     fn supported_codex_approval_policies(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3226 |     async fn supported_commands(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^^^
+...
+3244 |     async fn supported_agents(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^
+...
+3262 |     async fn account_info(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+3276 |     async fn session_state(
+     |              ^^^^^^^^^^^^^
+...
+3310 |     async fn session_meta(
+     |              ^^^^^^^^^^^^
+...
+3334 |     async fn context_usage(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+3355 |     async fn set_auto_continue(
+     |              ^^^^^^^^^^^^^^^^^
+...
+3376 |     async fn get_auto_continue(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^^
+...
+3393 |     async fn set_permission_mode(
+     |              ^^^^^^^^^^^^^^^^^^^
+...
+3414 |     async fn set_codex_sandbox_mode(
+     |              ^^^^^^^^^^^^^^^^^^^^^^
+...
+3440 |     async fn set_codex_approval_policy(
+     |              ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3466 |     async fn fork_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+3478 |     async fn fetch_subagent_messages(
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+...
+3494 |     async fn rewind_to_prompt(
+     |              ^^^^^^^^^^^^^^^^
+...
+3510 |     async fn resolve_permission(
+     |              ^^^^^^^^^^^^^^^^^^
+...
+3535 |     async fn resolve_ask_user(
+     |              ^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_FS_TIMEOUT` is never used
+  --> src/commands/fs.rs:19:7
+   |
+19 | const REMOTE_FS_TIMEOUT: Duration = Duration::from_secs(15);
+   |       ^^^^^^^^^^^^^^^^^
+
+warning: function `from_remote_value` is never used
+  --> src/commands/fs.rs:67:4
+   |
+67 | fn from_remote_value<T>(value: Value) -> Result<T, String>
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: function `stream_local_file_to_host` is never used
+   --> src/commands/fs.rs:354:4
+    |
+354 | fn stream_local_file_to_host(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `stream_host_file_to_local` is never used
+   --> src/commands/fs.rs:551:4
+    |
+551 | fn stream_host_file_to_local(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_GITHUB_TIMEOUT` is never used
+  --> src/commands/github.rs:32:7
+   |
+32 | const REMOTE_GITHUB_TIMEOUT: Duration = Duration::from_secs(30);
+   |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `from_remote_value` is never used
+  --> src/commands/github.rs:75:4
+   |
+75 | fn from_remote_value<T>(value: Value) -> Result<T, String>
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: function `extension_for_mime` is never used
+  --> src/commands/image.rs:45:4
+   |
+45 | fn extension_for_mime(mime: &str) -> &'static str {
+   |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `register_agent_session_from_options` is never used
+   --> src/commands/notification.rs:459:8
+    |
+459 | pub fn register_agent_session_from_options(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `unregister_agent_session` is never used
+   --> src/commands/notification.rs:730:8
+    |
+730 | pub fn unregister_agent_session(app: &HostContext, session_id: &str) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `get_agent_session_cwd` is never used
+   --> src/commands/notification.rs:738:8
+    |
+738 | pub fn get_agent_session_cwd(app: &HostContext, session_id: &str) -> Option<String> {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_agent_session_auto_continue` is never used
+   --> src/commands/notification.rs:942:8
+    |
+942 | pub fn set_agent_session_auto_continue(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `get_agent_session_auto_continue` is never used
+   --> src/commands/notification.rs:968:8
+    |
+968 | pub fn get_agent_session_auto_continue(app: &HostContext, session_id: &str) -> Option<Value> {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_permission_mode` is never used
+   --> src/commands/notification.rs:980:8
+    |
+980 | pub fn update_agent_session_permission_mode(app: &HostContext, session_id: &str, mode: &str) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_model` is never used
+   --> src/commands/notification.rs:989:8
+    |
+989 | pub fn update_agent_session_model(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_effort` is never used
+    --> src/commands/notification.rs:1006:8
+     |
+1006 | pub fn update_agent_session_effort(app: &HostContext, session_id: &str, effort: &str) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_agent_session_resting` is never used
+    --> src/commands/notification.rs:1010:8
+     |
+1010 | pub fn set_agent_session_resting(app: &HostContext, session_id: &str, resting: bool) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_meta_field` is never used
+    --> src/commands/notification.rs:1020:4
+     |
+1020 | fn update_agent_session_meta_field(app: &HostContext, session_id: &str, key: &str, value: Value) {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `resize_pty_session_from_desktop` is never used
+   --> src/commands/pty.rs:406:15
+    |
+406 | pub(crate) fn resize_pty_session_from_desktop(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `kill_pty_session_with_exit` is never used
+   --> src/commands/pty.rs:455:15
+    |
+455 | pub(crate) fn kill_pty_session_with_exit(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `started_at` is never read
+  --> src/commands/remote_tunnel.rs:36:5
+   |
+30 | struct Tunnel {
+   |        ------ field in this struct
+...
+36 |     started_at: Instant,
+   |     ^^^^^^^^^^
+
+warning: function `stop_tunnels_for_key` is never used
+   --> src/commands/remote_tunnel.rs:452:8
+    |
+452 | pub fn stop_tunnels_for_key(app: &HostContext, state: &RemoteTunnelState, key: &str) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `stop_all_tunnels` is never used
+   --> src/commands/remote_tunnel.rs:463:8
+    |
+463 | pub fn stop_all_tunnels(app: &HostContext, state: &RemoteTunnelState) {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `ensure_worktree_for_session_native` is never used
+  --> src/commands/worktree.rs:31:8
+   |
+31 | pub fn ensure_worktree_for_session_native(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `0` is never read
+  --> src/event_hub.rs:29:9
+   |
+29 |     One(&'a str),
+   |     --- ^^^^^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+29 -     One(&'a str),
+29 +     One(()),
+   |
+
+warning: field `0` is never read
+  --> src/event_hub.rs:30:10
+   |
+30 |     Many(&'a [String]),
+   |     ---- ^^^^^^^^^^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+30 -     Many(&'a [String]),
+30 +     Many(()),
+   |
+
+warning: methods `test_connection` and `list_profiles` are never used
+   --> src/remote_client.rs:758:12
+    |
+220 | impl RustRemoteClientState {
+    | -------------------------- methods in this implementation
+...
+758 |     pub fn test_connection(
+    |            ^^^^^^^^^^^^^^^
+...
+779 |     pub fn list_profiles(
+    |            ^^^^^^^^^^^^^
+
+warning: function `invoke_socket` is never used
+    --> src/remote_client.rs:1516:4
+     |
+1516 | fn invoke_socket(
+     |    ^^^^^^^^^^^^^
+
+warning: struct `RemoteConnectionInfo` is never constructed
+   --> src/remote_server.rs:200:12
+    |
+200 | pub struct RemoteConnectionInfo {
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `connection_info` and `rotate_token` are never used
+   --> src/remote_server.rs:524:12
+    |
+297 | impl RustRemoteServerState {
+    | -------------------------- methods in this implementation
+...
+524 |     pub fn connection_info(&self) -> Option<RemoteConnectionInfo> {
+    |            ^^^^^^^^^^^^^^^
+...
+540 |     pub fn rotate_token(&self, app: &HostContext) -> Result<Value, String> {
+    |            ^^^^^^^^^^^^
+
+warning: `better-agent-terminal` (lib test) generated 73 warnings (run `cargo fix --lib -p better-agent-terminal --tests` to apply 16 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+
+running 1 test
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+
+diff --git a/src-tauri/src/remote_server.rs b/src-tauri/src/remote_server.rs
+index ad66e8e..d966db5 100644
+--- a/src-tauri/src/remote_server.rs
++++ b/src-tauri/src/remote_server.rs
+@@ -4169,10 +4169,11 @@ mod tests {
+             }
+         });
+         let mut bytes = [0; 100];
+-        // The deadline can expire in the middle of a read: Unix socket read timeouts then
+-        // report WouldBlock and Windows reports TimedOut. A read started after the deadline
+-        // gets TimedOut. Production callers treat both kinds as a timeout. Without an
+-        // absolute deadline the writer closing would surface UnexpectedEof here instead.
++        // When the deadline expires mid-read, the socket read timeout reports it. Per the
++        // std docs this is usually WouldBlock on Unix and may be TimedOut on Windows. A read
++        // started after the deadline has passed returns TimedOut. The production read loops
++        // (handle_client and accept_websocket_tls) accept both kinds and also check the
++        // deadline. Without an absolute deadline, the writer closing would give UnexpectedEof.
+         let err = stream.read_exact(&mut bytes).unwrap_err();
+         assert!(
+             matches!(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/check-tauri-rust-213a434.log:129:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:335:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_accounts-ee084984573967ef)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:337:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:339:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:341:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_agent_bridge-5dbebe8a26284e5f)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:343:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:345:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:347:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_app_storage-a887a5965965bde3)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:349:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:351:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 73 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:353:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_filesystem-6be864c52e3b62c2)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:355:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:357:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:359:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_git-ad899b0087d8b241)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:361:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:363:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:365:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_host_support-87b5aab43559d0c2)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:367:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:369:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:371:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_pty-891a47f4a8e54470)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:373:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:375:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:377:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_remote_protocol-70581ac03e11e322)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:379:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:381:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:383:     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_runtime-9ded75bbdb66b0fe)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:385:running 0 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:387:test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:389:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-9dafcda6ad21a9b1)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:391:running 18 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:396:test remote_server::tests::a_host_with_no_server_running_claims_no_identity ... ok
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:411:test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 293 filtered out; finished in 0.33s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/desktop-remote_server-213a434.log:413:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/build-single-213a434.log:440:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/build-single-213a434.log:443:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/build-single-213a434.log:824:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/build-single-213a434.log:827:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/build-single-213a434.log:923:  Executable unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:151:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:154:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:535:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:538:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:634:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:636:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:637:test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... FAILED
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:644:expected WouldBlock or TimedOut, got UnexpectedEof: failed to fill whole buffer
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:651:test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/reverse-deadline-none-213a434.log:654:exit 101
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:151:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:154:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:535:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:538:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:634:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:636:running 289 tests
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:721:test codex_app_server::tests::late_client_attach_and_repeated_start_keep_phone_thread_and_running_turn ... ok
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:800:test commands::claude::tests::supported_agents_native_reads_frontmatter ... FAILED
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:895:test remote_server::tests::a_host_with_no_server_running_claims_no_identity ... ok
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:941:test result: FAILED. 287 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.51s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/headless-full-213a434.log:944:exit 101
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:151:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:154:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:535:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:538:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:634:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:636:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:639:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.32s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:641:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:792:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:795:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1176:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1179:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1275:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1277:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1280:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1282:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1433:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1436:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1817:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1820:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1916:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1918:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1921:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:1923:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2074:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2077:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2458:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2461:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2557:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2559:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2562:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2564:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2715:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:2718:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3099:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3102:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3198:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3200:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3203:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3205:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3356:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3359:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3740:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3743:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3839:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3841:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3844:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3846:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:3997:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4000:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4381:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4384:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4480:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4482:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4485:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4487:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4638:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:4641:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5022:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5025:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5121:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5123:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5126:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.30s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5128:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5279:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5282:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5663:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5666:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5762:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5764:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5767:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.30s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5769:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5920:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:5923:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6304:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6307:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6403:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6405:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6408:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.32s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6410:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6561:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6564:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6945:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:6948:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7044:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7046:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7049:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.32s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7051:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7202:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7205:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7586:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7589:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7685:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7687:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7690:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.35s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7692:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7843:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:7846:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8227:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8230:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8326:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8328:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8331:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.31s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8333:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8484:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8487:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8868:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8871:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8967:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8969:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8972:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.32s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:8974:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9125:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9128:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9509:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9512:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9608:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9610:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9613:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.31s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9615:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9766:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:9769:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10150:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10153:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10249:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10251:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10254:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.31s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10256:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10407:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10410:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10791:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10794:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10890:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10892:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10895:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:10897:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11048:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11051:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11432:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11435:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11531:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11533:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11536:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11538:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11689:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:11692:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12073:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12076:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12172:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12174:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12177:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12179:exit 0
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12330:warning: function `snapshot_active_identity_on_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12333:1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12714:warning: function `kill_pty_session_with_exit` is never used
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12717:455 | pub(crate) fn kill_pty_session_with_exit(
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12813:     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12815:running 1 test
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12818:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2/single-x20-213a434.log:12820:exit 0
+
+exec
+/bin/zsh -lc "git show 7ad8e0d:docs/plans/2026-12-03-agents-scan-test.md; git diff 929c646 c78120d -- src-tauri/src/remote_server.rs; git diff 213a434 c78120d; git diff --check 929c646 c78120d; rg -n 'DeadlineTcpStream|WouldBlock|TimedOut|accept_websocket_tls|fn handle_client|set_deadline' src-tauri/src/remote_server.rs; cat package.json" in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-LSQGE3DM' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-goacWoA6' (errno=Operation not permitted)
+# agents frontmatter 測試不受個人環境影響：規劃書
+
+## 背景
+
+`commands::claude::tests::supported_agents_native_reads_frontmatter`（`src-tauri/src/commands/claude.rs`）在暫存目錄的 `.claude/agents/` 建立 1 個 agent 檔後呼叫 `supported_agents_native(&base)`，並斷言總數為 1。`supported_agents_native` 會合併專案目錄與 `$HOME/.claude/agents`，所以執行者的家目錄有任何 agent 檔時，總數就不是 1。
+
+- 2026-12-03 在 `feat/mailroom-delivery-phase3a-claude`（`fb6d835`）跑 headless 全套：`cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features headless` → 287 passed／1 failed／1 ignored，exit 101；唯一失敗為本測試（`claude.rs:6699`，`left: 4, right: 1`）。多出的三筆是否逐一對應執行者家目錄的檔案，未逐筆驗證。
+- 這個失敗擋住 profile-id 綁定實作計畫 Task 1 Step 0 的基準。
+
+2026-12-03 使用者核定：另開本 topic 修正測試；不新增 ignored，不以空 `HOME` 的結果替代正式基準。
+
+## 規則
+
+- 測試改名為 `scan_agents_dir_reads_frontmatter`，改為直接呼叫既有的 `scan_agents_dir(&agent_dir)`。
+- 保留原測試的全部斷言：筆數為 1、`name`、`description`、`model`。
+- 不修改正式函式（`scan_agents_dir`、`supported_agents_native`），不在測試中操作 `HOME`。
+- 本修正只驗證 frontmatter 掃描，不宣稱覆蓋專案／全域合併與去重行為。
+
+## 階段
+
+只有一個階段 `p1`。
+
+| 欄位 | 說明 |
+|---|---|
+| 範圍 | `src-tauri/src/commands/claude.rs` 的 `mod tests` 中這一個測試 |
+| 前置階段 | 無 |
+| 共用檔案負責者 | p1 |
+| 允許開始條件 | `agents-scan-test-base-v1` 已建立 |
+| 完成條件 | 見下方 |
+
+完成條件：
+
+1. 依「規則」修改，diff 只包含這一個測試函式的改名與呼叫目標變更。
+2. 單一測試：`cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features headless scan_agents_dir_reads_frontmatter` 通過。
+3. headless 全套：`cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features headless` 結果為 288 passed／0 failed／1 ignored。結果不符就停止回報。
+4. `pnpm run check:tauri-rust` 與 `pnpm run test:tauri-rust` 通過。
+5. 各項原始輸出與受測 SHA 保存供審查，不提交進 repo。
+
+## 驗證指令
+
+```
+pnpm run check:tauri-rust && pnpm run test:tauri-rust && cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features headless
+```
+
+## 不在範圍內
+
+- 4.5 之後的合併、合回 `feat/mailroom-delivery-phase3a-claude`（本次未核准）。
+- 專案／全域 agents 合併與去重行為的測試。
+- profile-id 綁定實作計畫 Task 1（維持停止，待本 topic 合併後提出新版計畫）。
+
+## 增補 v2：p2 計時測試（2026-12-03）
+
+### 背景
+
+`remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth` 在 base `929c646` 與 p1 `c4e4fbc` 的 headless 全套中 6/6 失敗（`remote_server.rs:4172`，`left: WouldBlock`，`right: TimedOut`），desktop 全套也重現。
+
+讀碼結果：`DeadlineTcpStream::read` 把 socket 讀取逾時設為 `min(剩餘期限, 一般逾時)`；期限在讀取途中到期時，由 socket 讀取逾時回報錯誤，Unix 的 kind 是 `WouldBlock`（Windows 為 `TimedOut`）；只有在期限已過後才呼叫 read 時，`timeout()` 才回 `TimedOut`。正式呼叫端（`remote_server.rs` 約 1317、2146 行）對兩種 kind 一律當逾時處理，並另以 `expired()` 判斷期限。因此不修改正式錯誤處理。fb6d835 曾通過的原因未查證。
+
+### 規則
+
+- 只改這一個測試：`read_exact` 的錯誤 kind 斷言改為接受 `WouldBlock` 或 `TimedOut`，並以註解說明平台差異。
+- 保留兩項驗證意圖：
+  - 絕對期限：寫入端每 20ms 送 1 byte、共 12 byte 後關閉；若期限不是絕對的，`read_exact` 會以 `UnexpectedEof`（約 240ms）結束，kind 斷言會失敗。
+  - 認證後解除期限：期限過後寫入失敗、`deadline = None` 後 `expired()` 為 false 且可讀到資料，原斷言不變。
+- 不修改 `DeadlineTcpStream` 與任何正式程式碼。
+
+### 階段 p2
+
+| 欄位 | 說明 |
+|---|---|
+| 範圍 | `src-tauri/src/remote_server.rs` 的 `mod tests` 中這一個測試 |
+| 前置階段 | 無（與 p1 平行，不碰同一檔案） |
+| 共用檔案負責者 | p2 |
+| 允許開始條件 | `agents-scan-test-base-v1` 已建立 |
+| 完成條件 | 見下方 |
+
+完成條件：
+
+1. diff 只在上述測試函式內。
+2. 單一測試（headless）連續 20 次全部通過。
+3. 反向驗證（不提交）：暫時把測試中的 `deadline` 改為 `None`，單一測試必須失敗；還原後工作目錄乾淨。
+4. headless 全套：唯一失敗為 `commands::claude::tests::supported_agents_native_reads_frontmatter`（p1 修正範圍），1 ignored。
+5. `pnpm run check:tauri-rust` 通過；desktop 只跑 `cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib remote_server::` 並全部通過。完整 desktop 全套留待 p1、p2、shell 修正整合後重驗，避免與 s13 共用的 `bat-reveal-target-test` 暫存目錄同時執行。
+6. 各項原始輸出與受測 SHA 保存供審查，不提交進 repo。
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-l9gfSRCm' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-JWpGXq70' (errno=Operation not permitted)
+diff --git a/src-tauri/src/remote_server.rs b/src-tauri/src/remote_server.rs
+index 5fa02a2..d966db5 100644
+--- a/src-tauri/src/remote_server.rs
++++ b/src-tauri/src/remote_server.rs
+@@ -4169,9 +4169,19 @@ mod tests {
+             }
+         });
+         let mut bytes = [0; 100];
+-        assert_eq!(
+-            stream.read_exact(&mut bytes).unwrap_err().kind(),
+-            io::ErrorKind::TimedOut
++        // When the deadline expires mid-read, the socket read timeout reports it. Per the
++        // std docs this is usually WouldBlock on Unix and may be TimedOut on Windows. A read
++        // started after the deadline has passed returns TimedOut. The production read loops
++        // (handle_client and accept_websocket_tls) accept both kinds and also check the
++        // deadline. Without an absolute deadline, the writer closing would give UnexpectedEof.
++        let err = stream.read_exact(&mut bytes).unwrap_err();
++        assert!(
++            matches!(
++                err.kind(),
++                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
++            ),
++            "expected WouldBlock or TimedOut, got {:?}: {err}",
++            err.kind()
+         );
+         while !stream.expired() {
+             thread::sleep(Duration::from_millis(1));
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-WEYpxUVf' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-mU4ULIwv' (errno=Operation not permitted)
+diff --git a/src-tauri/src/remote_server.rs b/src-tauri/src/remote_server.rs
+index ad66e8e..d966db5 100644
+--- a/src-tauri/src/remote_server.rs
++++ b/src-tauri/src/remote_server.rs
+@@ -4169,10 +4169,11 @@ mod tests {
+             }
+         });
+         let mut bytes = [0; 100];
+-        // The deadline can expire in the middle of a read: Unix socket read timeouts then
+-        // report WouldBlock and Windows reports TimedOut. A read started after the deadline
+-        // gets TimedOut. Production callers treat both kinds as a timeout. Without an
+-        // absolute deadline the writer closing would surface UnexpectedEof here instead.
++        // When the deadline expires mid-read, the socket read timeout reports it. Per the
++        // std docs this is usually WouldBlock on Unix and may be TimedOut on Windows. A read
++        // started after the deadline has passed returns TimedOut. The production read loops
++        // (handle_client and accept_websocket_tls) accept both kinds and also check the
++        // deadline. Without an absolute deadline, the writer closing would give UnexpectedEof.
+         let err = stream.read_exact(&mut bytes).unwrap_err();
+         assert!(
+             matches!(
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-PTm9qH3G' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-ip13761t' (errno=Operation not permitted)
+1173:            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+1199:struct DeadlineTcpStream {
+1204:impl DeadlineTcpStream {
+1217:                    io::Error::new(io::ErrorKind::TimedOut, "remote login deadline expired")
+1224:impl Read for DeadlineTcpStream {
+1237:impl Write for DeadlineTcpStream {
+1249:fn handle_client(
+1277:        DeadlineTcpStream {
+1282:    let mut ws = accept_websocket_tls(tls)
+1317:                if err.kind() == io::ErrorKind::WouldBlock
+1318:                    || err.kind() == io::ErrorKind::TimedOut =>
+2133:fn accept_websocket_tls(
+2134:    mut tls: StreamOwned<ServerConnection, DeadlineTcpStream>,
+2135:) -> Result<WebSocket<StreamOwned<ServerConnection, DeadlineTcpStream>>, String> {
+2146:                if err.kind() == io::ErrorKind::WouldBlock
+2147:                    || err.kind() == io::ErrorKind::TimedOut =>
+4161:        let mut stream = DeadlineTcpStream {
+4173:        // std docs this is usually WouldBlock on Unix and may be TimedOut on Windows. A read
+4174:        // started after the deadline has passed returns TimedOut. The production read loops
+4175:        // (handle_client and accept_websocket_tls) accept both kinds and also check the
+4181:                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+4183:            "expected WouldBlock or TimedOut, got {:?}: {err}",
+{
+  "name": "better-agent-terminal",
+  "version": "0.0.1-dev",
+  "description": "Windows terminal aggregator with multi-workspace support and Claude Code integration",
+  "author": "TonyQ CO., LTD.",
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "dev": "pnpm run tauri:dev:local",
+    "compile": "vite build",
+    "start": "pnpm run tauri:dev",
+    "start:server": "node bin/bat-server.js",
+    "build": "pnpm run tauri:build",
+    "build:release": "node scripts/build-version.js",
+    "update:release-version": "node scripts/build-version.js --skip-build",
+    "verify:release-asset-sizes": "node scripts/verify-release-asset-sizes.js",
+    "verify:tauri-resources": "pnpm run verify:tauri-resources:all-in-one",
+    "verify:tauri-resources:all-in-one": "node scripts/check-tauri-resources.mjs --mode=all-in-one --strict-missing --max-files=7000 --max-mb=950",
+    "verify:tauri-resources:lightweight": "node scripts/check-tauri-resources.mjs --mode=lightweight --strict-missing --max-files=50 --max-mb=10",
+    "verify:tauri-preview-readiness": "pnpm run verify:tauri-preview-readiness:all-in-one",
+    "verify:tauri-preview-readiness:all-in-one": "node scripts/check-tauri-preview-readiness.mjs --mode=all-in-one",
+    "verify:tauri-preview-readiness:lightweight": "node scripts/check-tauri-preview-readiness.mjs --mode=lightweight",
+    "verify:tauri-pre-ci": "pnpm exec tsc --noEmit --pretty false && pnpm run compile && pnpm run prepare:tauri-bundle:ci && pnpm run check:tauri-rust && pnpm run test:sidecar && pnpm run test:host-api && pnpm run test:host-direct-calls && pnpm run test:host-claude-coverage && pnpm run test:codex && pnpm run test:rate-limit-resume && pnpm run test:message-dedupe && pnpm run test:resume-recovery && pnpm run test:input-history-navigation && pnpm run test:file-picker-search && pnpm run test:file-preview-types && pnpm run test:pty-input-writer && pnpm run test:terminal-eol && pnpm run test:workspace-move-drag && pnpm run test:workspace-switch-performance && pnpm run test:workspace-sdk-session-owner && pnpm run test:workspace-permission-mode && pnpm run test:remote-profile-events && pnpm run test:remote-auth-capabilities && pnpm run test:openai-cleanup && pnpm run test:ask-user-question && pnpm run test:notification-delivery && pnpm run test:claude-message-guards && pnpm run test:claude-model-groups && pnpm run test:latency-stats && pnpm run test:slash-commands && pnpm run test:tool-row-density && pnpm run test:chat-markdown && pnpm run test:agent-task-tree && pnpm run test:active-tasks-bar-overflow && pnpm run test:workspace-restore && pnpm exec tsx tests/projects-sidebar.test.ts && pnpm run test:renderer-logging && pnpm run test:tauri-bundle-prune && pnpm run test:tauri-resources && pnpm run test:release-upload && pnpm run test:release-asset-names && pnpm run test:update-manifest && pnpm run test:tauri-capabilities && pnpm run test:tauri-version-sync && pnpm run test:runtime-catalog-sync && pnpm run test:tauri-windows-installer && pnpm run test:tauri-codex-runtime && pnpm run test:tauri-sidecar-minimal-modules && pnpm run test:build-version-script && pnpm run test:rust-base-cache-key && pnpm run test:tauri-resource-cache-keys && pnpm run test:tauri-compile-cache && pnpm run test:bat-server-token-security && pnpm run test:tauri-preview-readiness && pnpm run verify:tauri-resources:all-in-one && pnpm run verify:tauri-preview-readiness:all-in-one && pnpm run verify:tauri-resources:lightweight && pnpm run verify:tauri-preview-readiness:lightweight",
+    "verify:tauri-release-ci": "pnpm run prepare:tauri-bundle:ci:all-in-one && pnpm run verify:tauri-resources:all-in-one && pnpm run verify:tauri-preview-readiness:all-in-one && pnpm run verify:tauri-resources:lightweight && pnpm run verify:tauri-preview-readiness:lightweight",
+    "verify:tauri-preview": "pnpm run verify:tauri-pre-ci && pnpm run test:tauri-launch",
+    "test:console": "node tests/console-test.js",
+    "test:codex-panel": "tsx tests/codex-panel-regression.test.ts",
+    "test:codex-auto-continue": "tsx tests/codex-auto-continue.test.ts",
+    "test:rate-limit-resume": "tsx tests/rate-limit-resume-settings.test.ts",
+    "test:codex": "pnpm run test:codex-panel && pnpm run test:codex-auto-continue && pnpm run test:codex-agent-defaults && pnpm run test:agent-context-transfer && pnpm run test:codex-file-diff && pnpm run test:renderer-transcript-performance && pnpm run test:subagent-transcript-cache && pnpm run test:transcript-window && pnpm run test:batched-subagent-streams",
+    "test:transcript-window": "tsx tests/transcript-window.test.ts",
+    "test:batched-subagent-streams": "tsx tests/batched-subagent-streams.test.ts",
+    "test:subagent-transcript-cache": "tsx tests/subagent-transcript-cache.test.ts",
+    "test:renderer-transcript-performance": "tsx tests/renderer-transcript-performance.test.ts",
+    "test:codex-file-diff": "tsx tests/codex-file-diff.test.ts",
+    "test:codex-agent-defaults": "tsx tests/codex-agent-defaults.test.ts",
+    "test:agent-context-transfer": "tsx tests/agent-context-transfer.test.ts",
+    "test:message-dedupe": "tsx tests/message-dedupe.test.ts",
+    "test:input-history-navigation": "tsx tests/input-history-navigation.test.ts",
+    "test:file-picker-search": "tsx tests/file-picker-search.test.ts",
+    "test:file-preview-types": "tsx tests/file-preview-types.test.ts",
+    "test:pty-input-writer": "tsx tests/pty-input-writer.test.ts",
+    "test:workspace-move-drag": "tsx tests/workspace-move-drag.test.ts",
+    "test:workspace-switch-performance": "tsx tests/workspace-switch-performance.test.ts",
+    "test:workspace-sdk-session-owner": "tsx tests/workspace-sdk-session-owner.test.ts",
+    "test:workspace-permission-mode": "tsx tests/workspace-permission-mode.test.ts",
+    "test:remote-profile-events": "tsx tests/remote-profile-event-routing.test.ts",
+    "test:remote-auth-capabilities": "tsx tests/remote-auth-capabilities.test.ts",
+    "test:openai-cleanup": "tsx tests/openai-direct-cleanup.test.ts",
+    "test:ask-user-question": "tsx tests/ask-user-question.test.ts",
+    "test:claude-message-guards": "tsx tests/claude-message-guards.test.ts",
+    "test:claude-model-groups": "tsx tests/claude-model-groups.test.ts",
+    "test:attention-list": "tsx tests/attention-list.test.ts",
+    "test:notification-delivery": "tsx tests/notification-delivery.test.ts",
+    "test:interrupted-turn": "tsx tests/interrupted-turn.test.ts",
+    "test:turn-resync": "tsx tests/turn-resync.test.ts",
+    "test:latency-stats": "tsx tests/latency-stats.test.ts",
+    "test:slash-commands": "tsx tests/slash-commands.test.ts",
+    "test:tool-row-density": "tsx tests/tool-row-density.test.ts",
+    "test:chat-markdown": "tsx tests/chat-markdown-table-repair.test.ts && tsx tests/markdown-preview-links.test.ts && tsx tests/chat-mermaid.test.ts",
+    "test:agent-task-tree": "tsx tests/agent-task-tree.test.ts",
+    "test:active-tasks-bar-overflow": "tsx tests/active-tasks-bar-overflow.test.ts",
+    "test:workspace-restore": "tsx tests/workspace-restore-focus.test.ts",
+    "test:renderer-logging": "tsx tests/renderer-logging.test.ts",
+    "test:host-direct-calls": "tsx tests/host-direct-calls.test.ts",
+    "test:host-claude-coverage": "tsx tests/host-claude-coverage.test.ts",
+    "test:fast-mode": "tsx tests/fast-mode-ui.test.ts && tsx tests/fast-mode-command.test.ts && node node-sidecar/tests/fast-mode.test.mjs",
+    "test:host-api": "tsx tests/host-api.test.ts",
+    "test:tauri-launch": "tsx tests/tauri-launch.test.ts",
+    "test:tauri-dynamic-window-smoke": "tsx tests/tauri-dynamic-window-smoke.test.ts",
+    "test:tauri-window-reopen-smoke": "tsx tests/tauri-window-reopen-smoke.test.ts",
+    "test:tauri-capabilities": "node tests/tauri-capabilities.test.mjs",
+    "test:tauri-version-sync": "node tests/tauri-version-sync.test.mjs",
+    "test:tauri-windows-installer": "node tests/tauri-windows-installer.test.mjs",
+    "test:tauri-codex-runtime": "node tests/prepare-tauri-codex-runtime.test.mjs",
+    "test:tauri-sidecar-minimal-modules": "node tests/tauri-sidecar-minimal-modules.test.mjs",
+    "test:build-version-script": "node tests/build-version-script.test.mjs",
+    "test:rust-base-cache-key": "node tests/rust-base-cache-key.test.mjs",
+    "test:tauri-resource-cache-keys": "node tests/tauri-resource-cache-keys.test.mjs",
+    "test:tauri-compile-cache": "node tests/tauri-compile-cache.test.mjs && node tests/stable-rust-crates-cache.test.mjs",
+    "test:bat-server-token-security": "node tests/bat-server-token-security.test.mjs",
+    "check:tauri-rust": "cd src-tauri && cargo check --workspace --quiet",
+    "test:tauri-rust": "cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib",
+    "test:session-reload": "tsx tests/session-reload.test.ts && node node-sidecar/tests/session-reload.test.mjs",
+    "test:sidecar": "node node-sidecar/tests/session-reload.test.mjs && node node-sidecar/tests/fast-mode.test.mjs && node node-sidecar/tests/server.test.mjs && node node-sidecar/tests/claude-auth-login.test.mjs && node node-sidecar/tests/claude-channel-runtime.test.mjs && node node-sidecar/tests/claude-cli.test.mjs && node node-sidecar/tests/claude-cli-runtime.test.mjs && node node-sidecar/tests/harness-noise.test.mjs && node node-sidecar/tests/latency-sample.test.mjs && node node-sidecar/tests/claude-send-ack.test.mjs && node node-sidecar/tests/claude-pending-prompt-recovery.test.mjs && node node-sidecar/tests/claude-archive-idempotent.test.mjs && node node-sidecar/tests/claude-transcript-transfer.test.mjs && node node-sidecar/tests/claude-agent-session-env.test.mjs && node node-sidecar/tests/claude-agent-session-lifecycle.test.mjs && node --test node-sidecar/tests/history-page.test.mjs && node --test node-sidecar/tests/projects.test.mjs",
+    "test:tauri-bundle-prune": "node tests/prune-node-sidecar-modules.test.mjs",
+    "test:tauri-resources": "node tests/check-tauri-resources.test.mjs",
+    "test:release-asset-names": "node tests/normalize-release-asset-names.test.mjs",
+    "test:update-manifest": "node tests/generate-update-manifest.test.mjs",
+    "test:tauri-preview-readiness": "node tests/check-tauri-preview-readiness.test.mjs",
+    "fetch:node-runtime": "node scripts/fetch-node-runtime.mjs",
+    "sync:runtime-catalog": "node scripts/sync-runtime-catalog.mjs",
+    "test:runtime-catalog-sync": "node tests/runtime-catalog-sync.test.mjs",
+    "build:tauri-sidecar": "node scripts/build-node-sidecar.mjs",
+    "prune:tauri-sidecar": "node scripts/prune-node-sidecar-modules.mjs",
+    "prepare:tauri-sidecar-node-modules": "node scripts/prepare-tauri-sidecar-node-modules.mjs",
+    "prepare:tauri-codex-runtime": "node scripts/prepare-tauri-codex-runtime.mjs",
+    "prepare:tauri-bundle": "pnpm run prepare:tauri-bundle:all-in-one",
+    "prepare:tauri-bundle:all-in-one": "node scripts/prepare-tauri-bundle-mode.mjs --mode=all-in-one && node scripts/fetch-node-runtime.mjs && pnpm --dir node-sidecar install && pnpm run prune:tauri-sidecar && pnpm run build:tauri-sidecar && pnpm run prepare:tauri-sidecar-node-modules && pnpm run prepare:tauri-codex-runtime",
+    "prepare:tauri-bundle:lightweight": "node scripts/prepare-tauri-bundle-mode.mjs --mode=lightweight && pnpm --dir node-sidecar install && pnpm run build:tauri-sidecar",
+    "prepare:tauri-bundle:ci": "pnpm run prepare:tauri-bundle:ci:all-in-one",
+    "prepare:tauri-bundle:ci:all-in-one": "node scripts/prepare-tauri-bundle-mode.mjs --mode=all-in-one && node scripts/fetch-node-runtime.mjs && pnpm run sync:runtime-catalog && pnpm --dir node-sidecar install --frozen-lockfile --prefer-offline && pnpm run prune:tauri-sidecar && pnpm run build:tauri-sidecar && pnpm run prepare:tauri-sidecar-node-modules && pnpm run prepare:tauri-codex-runtime",
+    "prepare:tauri-bundle:ci:lightweight": "node scripts/prepare-tauri-bundle-mode.mjs --mode=lightweight && pnpm run sync:runtime-catalog && pnpm --dir node-sidecar install --frozen-lockfile --prefer-offline && pnpm run build:tauri-sidecar",
+    "tauri": "tauri",
+    "tauri:dev:local": "node scripts/run-tauri-dev-local.mjs",
+    "tauri:dev": "tauri dev",
+    "tauri:dev:latest": "pnpm run prepare:tauri-bundle && tauri dev",
+    "tauri:build:ci": "pnpm run tauri:build:ci:all-in-one",
+    "tauri:build:ci:all-in-one": "pnpm run prepare:tauri-bundle:ci:all-in-one && node scripts/tauri-build-mode.mjs --mode all-in-one",
+    "tauri:build:ci:lightweight": "pnpm run prepare:tauri-bundle:ci:lightweight && node scripts/tauri-build-mode.mjs --mode lightweight",
+    "tauri:build:ci:prepared": "node scripts/tauri-build-mode.mjs --mode all-in-one",
+    "tauri:build": "pnpm run tauri:build:all-in-one",
+    "tauri:build:all-in-one": "pnpm run prepare:tauri-bundle:all-in-one && node scripts/tauri-build-mode.mjs --mode all-in-one",
+    "tauri:build:lightweight": "pnpm run prepare:tauri-bundle:lightweight && node scripts/tauri-build-mode.mjs --mode lightweight",
+    "tauri:build:debug:ci": "pnpm run tauri:build:debug:ci:all-in-one",
+    "tauri:build:debug:ci:all-in-one": "pnpm run prepare:tauri-bundle:ci:all-in-one && node scripts/tauri-build-mode.mjs --mode all-in-one --debug",
+    "tauri:build:debug:ci:lightweight": "pnpm run prepare:tauri-bundle:ci:lightweight && node scripts/tauri-build-mode.mjs --mode lightweight --debug",
+    "tauri:build:debug": "pnpm run tauri:build:debug:all-in-one",
+    "tauri:build:debug:all-in-one": "pnpm run prepare:tauri-bundle:all-in-one && node scripts/tauri-build-mode.mjs --mode all-in-one --debug",
+    "tauri:build:debug:lightweight": "pnpm run prepare:tauri-bundle:lightweight && node scripts/tauri-build-mode.mjs --mode lightweight --debug",
+    "dev:renderer": "cross-env BAT_DEBUG=1 vite",
+    "test:release-upload": "node tests/upload-release-asset.test.mjs",
+    "test:resume-recovery": "tsx tests/resume-recovery.test.ts && tsx tests/claude-history-paging.test.ts",
+    "test:terminal-eol": "tsx tests/terminal-eol.test.ts",
+    "test:projects": "node --test node-sidecar/tests/projects.test.mjs && tsx tests/projects-sidebar.test.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.321",
+    "@anthropic-ai/claude-code": "^2.1.321",
+    "@anthropic-ai/sdk": "^1.3.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@openai/codex": "0.167.0",
+    "@vscode/ripgrep": "^1.17.1",
+    "@xterm/addon-webgl": "^0.18.0",
+    "papaparse": "^5.7.0",
+    "uuid": "^14.0.0"
+  },
+  "optionalDependencies": {
+    "@img/sharp-darwin-arm64": "^0.34.5",
+    "@img/sharp-darwin-x64": "^0.34.5",
+    "@img/sharp-libvips-darwin-arm64": "^1.2.4",
+    "@img/sharp-libvips-darwin-x64": "^1.2.4",
+    "@lydell/node-pty": "^1.1.0",
+    "@lydell/node-pty-darwin-arm64": "1.1.0",
+    "@lydell/node-pty-darwin-x64": "1.1.0",
+    "@lydell/node-pty-linux-arm64": "1.1.0",
+    "@lydell/node-pty-linux-x64": "1.1.0",
+    "@lydell/node-pty-win32-arm64": "1.1.0",
+    "@lydell/node-pty-win32-x64": "1.1.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "^2.11.0",
+    "@tauri-apps/cli": "^2.11.1",
+    "@types/node": "^24.13.3",
+    "@types/papaparse": "^5.5.2",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^18.2.0",
+    "@types/react-dom": "^18.2.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-unicode11": "^0.8.0",
+    "@xterm/addon-web-links": "^0.11.0",
+    "@xterm/xterm": "^5.5.0",
+    "cross-env": "^10.1.0",
+    "dompurify": "^3.3.3",
+    "esbuild": "^0.28.0",
+    "highlight.js": "^11.11.1",
+    "i18next": "^25.8.18",
+    "marked": "^17.0.5",
+    "mermaid": "^11.13.0",
+    "png-to-ico": "^3.0.1",
+    "qrcode": "^1.5.4",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-i18next": "^16.5.8",
+    "sharp": "^0.34.5",
+    "tsx": "^4.21.0",
+    "typescript": "^5.3.0",
+    "vite": "^8.0.0"
+  },
+  "overrides": {
+    "minimatch@3": "3.1.5",
+    "minimatch@5": "5.1.9"
+  },
+  "pnpm": {
+    "supportedArchitectures": {
+      "os": [
+        "current"
+      ],
+      "cpu": [
+        "current",
+        "x64",
+        "arm64"
+      ],
+      "libc": [
+        "current"
+      ]
+    },
+    "onlyBuiltDependencies": [
+      "@anthropic-ai/claude-code",
+      "@vscode/ripgrep",
+      "@lydell/node-pty",
+      "esbuild",
+      "sharp"
+    ]
+  },
+  "bin": {
+    "bat-server": "bin/bat-server.js"
+  }
+}
+
+codex
+r1 兩項問題都已有對應修正：新 commit body 更正了 Linux 未實測的陳述，註解也限縮為平台可能行為與兩個正式讀取迴圈。`213a434..c78120d` 只改註解；接下來核對測試原始紀錄與呼叫端，確認沒有遺漏。
+web search: 
+web search: https://doc.rust-lang.org/std/net/struct.TcpStream.html#method.set_read_timeout
+exec
+/bin/zsh -lc "python3 -c 'from pathlib import Path
+p=Path(\"/Users/eason/playground/external/better-agent-terminal-records/agents-scan-test/evidence/p2\")
+for name in [\"test-c78120d-run1-exit0.log\",\"test-c78120d-run2-exit0.log\",\"test-c78120d-run3-exit0.log\",\"single-x20-213a434.log\",\"reverse-deadline-none-213a434.log\",\"headless-full-213a434.log\",\"check-tauri-rust-213a434.log\",\"desktop-remote_server-213a434.log\",\"status-c78120d-exit0.log\",\"diff-c78120d-exit0.log\"]:
+ t=(p/name).read_text(); lines=t.splitlines(); print(\"FILE\",name)
+ if name.startswith((\"status\",\"diff\")): print(t)
+ else:
+  print(\"\\n\".join(x for x in lines if x.startswith((\"test result:\",\"exit \",\"Exit\",\"expected WouldBlock\",\"---- \",\"test remote_server::tests::login_deadline\",\"test commands::claude::tests::supported_agents_native_reads_frontmatter\",\"    Finished\"))))
+  print(\"TAIL:\",\"\\n\".join(lines[-3:]))'; rg --files src-tauri/target/debug/deps | rg '/better_agent_terminal_lib-[a-f0-9]+"'$'"'" in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+FILE test-c78120d-run1-exit0.log
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.82s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.35s
+TAIL: 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.35s
+
+FILE test-c78120d-run2-exit0.log
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+TAIL: 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+
+FILE test-c78120d-run3-exit0.log
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+TAIL: 
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+
+FILE single-x20-213a434.log
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.32s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.30s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.30s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.32s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.32s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.35s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.31s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.32s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.31s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.31s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.33s
+exit 0
+TAIL: 
+exit 0
+pass=20/20
+FILE reverse-deadline-none-213a434.log
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.83s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... FAILED
+---- remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth stdout ----
+expected WouldBlock or TimedOut, got UnexpectedEof: failed to fill whole buffer
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 288 filtered out; finished in 0.34s
+exit 101
+TAIL: 
+error: test failed, to rerun pass `--lib`
+exit 101
+FILE headless-full-213a434.log
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.71s
+test commands::claude::tests::supported_agents_native_reads_frontmatter ... FAILED
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+---- commands::claude::tests::supported_agents_native_reads_frontmatter stdout ----
+test result: FAILED. 287 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.51s
+exit 101
+TAIL: 
+error: test failed, to rerun pass `--lib`
+exit 101
+FILE check-tauri-rust-213a434.log
+exit 0
+TAIL:      = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+exit 0
+FILE desktop-remote_server-213a434.log
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.23s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 73 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 293 filtered out; finished in 0.33s
+exit 0
+TAIL: test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 293 filtered out; finished in 0.33s
+
+exit 0
+FILE status-c78120d-exit0.log
+
+FILE diff-c78120d-exit0.log
+diff --git a/src-tauri/src/remote_server.rs b/src-tauri/src/remote_server.rs
+index ad66e8e..d966db5 100644
+--- a/src-tauri/src/remote_server.rs
++++ b/src-tauri/src/remote_server.rs
+@@ -4169,10 +4169,11 @@ mod tests {
+             }
+         });
+         let mut bytes = [0; 100];
+-        // The deadline can expire in the middle of a read: Unix socket read timeouts then
+-        // report WouldBlock and Windows reports TimedOut. A read started after the deadline
+-        // gets TimedOut. Production callers treat both kinds as a timeout. Without an
+-        // absolute deadline the writer closing would surface UnexpectedEof here instead.
++        // When the deadline expires mid-read, the socket read timeout reports it. Per the
++        // std docs this is usually WouldBlock on Unix and may be TimedOut on Windows. A read
++        // started after the deadline has passed returns TimedOut. The production read loops
++        // (handle_client and accept_websocket_tls) accept both kinds and also check the
++        // deadline. Without an absolute deadline, the writer closing would give UnexpectedEof.
+         let err = stream.read_exact(&mut bytes).unwrap_err();
+         assert!(
+             matches!(
+
+src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4
+src-tauri/target/debug/deps/better_agent_terminal_lib-9dafcda6ad21a9b1
+
+exec
+/bin/zsh -lc 'git diff --check 929c6468413397bc532433c6f4e6e393d578a3df c78120d5f311cadd9862d9d3e6cb35e4404cf03a' in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-TdHwAIuc' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-Tt5Ej7Fv' (errno=Operation not permitted)
+
+exec
+/bin/zsh -lc "git status --porcelain; git rev-parse HEAD agents-scan-test-base-v1 origin/feat/agents-scan-test origin/feat/agents-scan-test-p2-login-deadline; git merge-base 7ad8e0d c78120d; git log --format='%H%n%B' 213a434..c78120d" in /Users/eason/playground/external/better-agent-terminal-p2
+ succeeded in 0ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-nWram90g' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-p33A1Ub7' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-VDevN3aB' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-nxzTtkKB' (errno=Operation not permitted)
+c78120d5f311cadd9862d9d3e6cb35e4404cf03a
+929c6468413397bc532433c6f4e6e393d578a3df
+7ad8e0d6f4032285dc570296cb4b453d1c109615
+c78120d5f311cadd9862d9d3e6cb35e4404cf03a
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-K0nRiben' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-waRM6NH6' (errno=Operation not permitted)
+929c6468413397bc532433c6f4e6e393d578a3df
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-KMSg3AyM' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-lji8kKrO' (errno=Operation not permitted)
+c78120d5f311cadd9862d9d3e6cb35e4404cf03a
+test: narrow login deadline test comment per review r1
+
+Limit the comment wording to what the std docs support: WouldBlock is
+usually reported on Unix and TimedOut may be reported on Windows, and
+the acceptance of both kinds is stated only for the production read
+loops (handle_client and accept_websocket_tls). Comment-only change.
+
+Also correct the message of the previous commit (213a434): it said the
+test failed on macOS and Linux. The failure was only observed on macOS;
+the Linux behavior is inferred from platform semantics and was not
+tested.
+
+Refs: agents-scan-test-plan-v2
+Phase: agents-scan-test-p2
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+
+codex
+本輪 r1 兩項問題均已處理；未發現新增需修正問題。依草案 4.4，審查結論綁定以下受審 SHA。
+
+- 基準 SHA：`7ad8e0d6f4032285dc570296cb4b453d1c109615`
+- 受審 SHA：`c78120d5f311cadd9862d9d3e6cb35e4404cf03a`
+- 階段起點：`929c6468413397bc532433c6f4e6e393d578a3df`
+- 階段 diff：`929c646..c78120d`
+- 規格：基準 SHA 中 `docs/plans/2026-12-03-agents-scan-test.md` 的「增補 v2」。
+- 已讀交接紀錄、r1 審查紀錄及 `evidence/p2/` 相關原始輸出。全程唯讀，未修改檔案或執行 git 寫入。
+
+**審查結果與問題清單**
+
+1. **r1 問題一已處理。** `c78120d` 的 commit body 明確更正 `213a434`：測試失敗僅在 macOS 觀察到，Linux 行為是推論、未實測。符合本次保留已推送歷史、以新 commit 更正的指示。階段 squash 摘要應沿用更正後的事實。
+2. **r1 問題二已處理。** [remote_server.rs:4172](/Users/eason/playground/external/better-agent-terminal-p2/src-tauri/src/remote_server.rs:4172) 改為 Unix「通常」回傳 `WouldBlock`、Windows「可能」回傳 `TimedOut`，與 [Rust 官方文件](https://doc.rust-lang.org/std/net/struct.TcpStream.html#method.set_read_timeout) 一致。接受兩種錯誤的描述也明確限定為 `handle_client` 與 `accept_websocket_tls` 的讀取迴圈，與實際程式碼相符。
+3. **未發現新增問題。** `213a434..c78120d` 僅修改註解；完整階段 diff 僅涉及指定測試，正式程式碼未變。絕對期限的錯誤種類判別、期限過後寫入失敗、解除期限後可繼續讀取等斷言均保留。新 commit 的 `Refs`、`Phase` 符合格式。
+
+**驗證結果**
+
+| 項目 | 結果與證據範圍 |
+|---|---|
+| 本輪靜態檢查 | `git diff --check 929c646..c78120d` exit 0 |
+| 版本與工作目錄 | HEAD 等於受審 SHA，工作目錄乾淨；本機遠端追蹤 refs 與指定 SHA 相符，未 fetch |
+| `c78120d` 單一 headless 測試 | 已讀三份原始紀錄，3/3 通過 |
+| `213a434` 單一測試連跑 | 已讀原始紀錄，20/20 通過，各次 exit 0 |
+| 暫改 `deadline: None` | 原始紀錄在目標斷言以 `UnexpectedEof` 失敗，exit 101 |
+| `213a434` headless 全套 | 287 passed、1 failed、1 ignored；唯一失敗為 p1 的 frontmatter 測試，符合增補 v2 |
+| `213a434` Rust 檢查 | `pnpm run check:tauri-rust` exit 0 |
+| `213a434` desktop `remote_server::` | 18 passed、0 failed，exit 0 |
+
+成功的測試結果來自交付紀錄，並非本輪獨立重跑成功。舊 SHA 的驗證予以沿用，是因本輪已確認兩個 SHA 之間僅有註解變更；兩者 tree 並不相同。反向驗證使用的是暫改工作樹，也不等同原樣受審 tree。
+
+**未驗證項目**
+
+- 本輪直接執行既有 headless、desktop 測試執行檔各一次，均在 `TcpListener::bind` 遭 sandbox 拒絕，回報 `PermissionDenied`、exit 101，尚未進入期限斷言；不能據此判定程式回歸。
+- 唯讀環境下未重新編譯、重跑完整測試或重新執行變異測試；歷史還原過程未獨立重現，目前工作目錄確認乾淨。
+- Linux、Windows 未實測；`fb6d835` 曾通過的原因未查證。
+- 完整 desktop 與 shell `reveal_target` 測試依增補 v2 留待整合後驗證。本輪未跑前端 typecheck、compile、sidecar 或封裝；變更未涉及這些程式路徑。
+- 本結論為 p2 階段審查通過，不代表整合驗證或使用者驗收完成。
+
+**試跑觀察**
+
+- Git 查詢出現系統快取寫入受拒警告，但 SHA、diff、狀態查詢仍成功。
+- Shell here-document 因唯讀限制無法建立暫存檔，改以 `python3 -c` 完成紀錄檢查，未寫入檔案。
+- 請整合者將上述 sandbox 限制轉記試跑紀錄；本輪未重新準備環境，無新增環境準備耗時。
+
+審查結論：通過
+tokens used
+65,887
+本輪 r1 兩項問題均已處理；未發現新增需修正問題。依草案 4.4，審查結論綁定以下受審 SHA。
+
+- 基準 SHA：`7ad8e0d6f4032285dc570296cb4b453d1c109615`
+- 受審 SHA：`c78120d5f311cadd9862d9d3e6cb35e4404cf03a`
+- 階段起點：`929c6468413397bc532433c6f4e6e393d578a3df`
+- 階段 diff：`929c646..c78120d`
+- 規格：基準 SHA 中 `docs/plans/2026-12-03-agents-scan-test.md` 的「增補 v2」。
+- 已讀交接紀錄、r1 審查紀錄及 `evidence/p2/` 相關原始輸出。全程唯讀，未修改檔案或執行 git 寫入。
+
+**審查結果與問題清單**
+
+1. **r1 問題一已處理。** `c78120d` 的 commit body 明確更正 `213a434`：測試失敗僅在 macOS 觀察到，Linux 行為是推論、未實測。符合本次保留已推送歷史、以新 commit 更正的指示。階段 squash 摘要應沿用更正後的事實。
+2. **r1 問題二已處理。** [remote_server.rs:4172](/Users/eason/playground/external/better-agent-terminal-p2/src-tauri/src/remote_server.rs:4172) 改為 Unix「通常」回傳 `WouldBlock`、Windows「可能」回傳 `TimedOut`，與 [Rust 官方文件](https://doc.rust-lang.org/std/net/struct.TcpStream.html#method.set_read_timeout) 一致。接受兩種錯誤的描述也明確限定為 `handle_client` 與 `accept_websocket_tls` 的讀取迴圈，與實際程式碼相符。
+3. **未發現新增問題。** `213a434..c78120d` 僅修改註解；完整階段 diff 僅涉及指定測試，正式程式碼未變。絕對期限的錯誤種類判別、期限過後寫入失敗、解除期限後可繼續讀取等斷言均保留。新 commit 的 `Refs`、`Phase` 符合格式。
+
+**驗證結果**
+
+| 項目 | 結果與證據範圍 |
+|---|---|
+| 本輪靜態檢查 | `git diff --check 929c646..c78120d` exit 0 |
+| 版本與工作目錄 | HEAD 等於受審 SHA，工作目錄乾淨；本機遠端追蹤 refs 與指定 SHA 相符，未 fetch |
+| `c78120d` 單一 headless 測試 | 已讀三份原始紀錄，3/3 通過 |
+| `213a434` 單一測試連跑 | 已讀原始紀錄，20/20 通過，各次 exit 0 |
+| 暫改 `deadline: None` | 原始紀錄在目標斷言以 `UnexpectedEof` 失敗，exit 101 |
+| `213a434` headless 全套 | 287 passed、1 failed、1 ignored；唯一失敗為 p1 的 frontmatter 測試，符合增補 v2 |
+| `213a434` Rust 檢查 | `pnpm run check:tauri-rust` exit 0 |
+| `213a434` desktop `remote_server::` | 18 passed、0 failed，exit 0 |
+
+成功的測試結果來自交付紀錄，並非本輪獨立重跑成功。舊 SHA 的驗證予以沿用，是因本輪已確認兩個 SHA 之間僅有註解變更；兩者 tree 並不相同。反向驗證使用的是暫改工作樹，也不等同原樣受審 tree。
+
+**未驗證項目**
+
+- 本輪直接執行既有 headless、desktop 測試執行檔各一次，均在 `TcpListener::bind` 遭 sandbox 拒絕，回報 `PermissionDenied`、exit 101，尚未進入期限斷言；不能據此判定程式回歸。
+- 唯讀環境下未重新編譯、重跑完整測試或重新執行變異測試；歷史還原過程未獨立重現，目前工作目錄確認乾淨。
+- Linux、Windows 未實測；`fb6d835` 曾通過的原因未查證。
+- 完整 desktop 與 shell `reveal_target` 測試依增補 v2 留待整合後驗證。本輪未跑前端 typecheck、compile、sidecar 或封裝；變更未涉及這些程式路徑。
+- 本結論為 p2 階段審查通過，不代表整合驗證或使用者驗收完成。
+
+**試跑觀察**
+
+- Git 查詢出現系統快取寫入受拒警告，但 SHA、diff、狀態查詢仍成功。
+- Shell here-document 因唯讀限制無法建立暫存檔，改以 `python3 -c` 完成紀錄檢查，未寫入檔案。
+- 請整合者將上述 sandbox 限制轉記試跑紀錄；本輪未重新準備環境，無新增環境準備耗時。
+
+審查結論：通過

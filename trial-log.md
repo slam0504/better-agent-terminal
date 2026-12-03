@@ -12,3 +12,9 @@
 - 發生什麼事：使用者核准 base 929c646／p1 c4e4fbc 各 3 次 headless；6 次皆 login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth 失敗（base 另有已知 agents 失敗）。補 p1 環境 5 步：前 4 步成功、無追蹤中檔案變更；test:tauri-rust 失敗 308 passed／2 failed（另見 commands::shell::tests::reveal_target_falls_back_to_the_nearest_existing_ancestor）。
 - 怎麼處理：停止回報使用者，未送審。
 - 環境準備時間（8.1）：p1 新 worktree 需 pnpm install（根目錄與 node-sidecar）＋build:tauri-sidecar 才能跑 desktop Rust 檢查。
+
+## 2026-12-03 agents-scan-test-p2（計時測試）
+- 角色：階段執行者／草案第 6 節模板 A：skill 指向的 `~/.claude/skills/git-branch-workflow/trial-templates.md` 不存在，subagent 改依草案第 6 節表格寫交接紀錄。
+- 角色：審查者／4.4：Codex `-s read-only` 下 `TcpListener::bind` 遭 sandbox 拒絕（PermissionDenied），無法獨立重跑測試，只能讀原始紀錄；r1、r2 皆列為未驗證項目。
+- 角色：審查者／4.4：r1 需修正（commit 訊息含未驗證的 Linux 陳述、註解措辭過強）；已推送的訊息不可改寫，以新 commit body 更正，squash 時沿用更正後事實。r2 通過（受審 SHA c78120d）。
+- 角色：階段執行者／8.1：p2 worktree 環境準備（兩次 pnpm install --frozen-lockfile + build:tauri-sidecar）約 7.9 秒（pnpm store 已快取）；Rust 首次編譯未計時。

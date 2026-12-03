@@ -1,0 +1,20 @@
+diff --git a/src-tauri/src/remote_server.rs b/src-tauri/src/remote_server.rs
+index ad66e8e..d966db5 100644
+--- a/src-tauri/src/remote_server.rs
++++ b/src-tauri/src/remote_server.rs
+@@ -4169,10 +4169,11 @@ mod tests {
+             }
+         });
+         let mut bytes = [0; 100];
+-        // The deadline can expire in the middle of a read: Unix socket read timeouts then
+-        // report WouldBlock and Windows reports TimedOut. A read started after the deadline
+-        // gets TimedOut. Production callers treat both kinds as a timeout. Without an
+-        // absolute deadline the writer closing would surface UnexpectedEof here instead.
++        // When the deadline expires mid-read, the socket read timeout reports it. Per the
++        // std docs this is usually WouldBlock on Unix and may be TimedOut on Windows. A read
++        // started after the deadline has passed returns TimedOut. The production read loops
++        // (handle_client and accept_websocket_tls) accept both kinds and also check the
++        // deadline. Without an absolute deadline, the writer closing would give UnexpectedEof.
+         let err = stream.read_exact(&mut bytes).unwrap_err();
+         assert!(
+             matches!(
