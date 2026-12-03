@@ -750,8 +750,84 @@ fn codex_context_window_override(selection: &str) -> Option<u64> {
 
 fn apply_codex_context_window_override(params: &mut Value, selection: &str) {
     if let Some(window) = codex_context_window_override(selection) {
-        params["config"] = json!({ "model_context_window": window });
+        let overlay = ThreadConfigOverlay { context_window: Some(window), mailroom_env: None };
+        // The builders create `params` as an object without a `config` key, so a merge error means that internal
+        // precondition was broken; fail loudly instead of dropping or overwriting existing config fields.
+        merge_thread_config(params, &overlay)
+            .expect("codex thread params `config` must be absent or a JSON object");
     }
+}
+
+/// What a thread's `config` override may be changed by. The merge rules are specified in
+/// plans/mailroom-delivery-phase2a.md section 3.1 (spec section 7).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ThreadConfigOverlay<'a> {
+    /// `model_context_window` to set; `None` leaves the field (and any existing value) untouched.
+    context_window: Option<u64>,
+    /// (name of an EXISTING MCP server entry in `config.mcp_servers`, terminal id for `BAT_AGENT_SESSION_ID`).
+    mailroom_env: Option<(&'a str, &'a str)>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConfigMergeError {
+    /// `params["config"]` exists but is not a JSON object.
+    ConfigNotObject,
+    /// `config.mcp_servers` exists but is not a JSON object.
+    McpServersNotObject,
+    /// the named entry is not present in `config.mcp_servers` (or `mcp_servers` is absent).
+    EntryMissing(String),
+    EntryNotObject(String),
+    EnvNotObject(String),
+}
+
+/// Merge `overlay` into `params["config"]` field by field. On `Err`, `params` must be left exactly as it was.
+#[allow(dead_code)]
+fn merge_thread_config(
+    _params: &mut Value,
+    _overlay: &ThreadConfigOverlay<'_>,
+) -> Result<(), ConfigMergeError> {
+    // Work on a copy of `config`; `params` is only written after every part succeeded, so an `Err` leaves it untouched.
+    let had_config = _params.get("config").is_some();
+    let mut config = match _params.get("config") {
+        None => serde_json::Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => return Err(ConfigMergeError::ConfigNotObject),
+    };
+    // Only the context window field is touched, and only when a window was chosen; an existing value is otherwise kept.
+    if let Some(window) = _overlay.context_window {
+        config.insert("model_context_window".to_string(), json!(window));
+    }
+    // Only an entry that already exists is merged into: its command/args/other env and all other servers stay as they are.
+    if let Some((name, id)) = _overlay.mailroom_env {
+        let servers = match config.get_mut("mcp_servers") {
+            None => return Err(ConfigMergeError::EntryMissing(name.to_string())),
+            Some(Value::Object(servers)) => servers,
+            Some(_) => return Err(ConfigMergeError::McpServersNotObject),
+        };
+        let entry = match servers.get_mut(name) {
+            None => return Err(ConfigMergeError::EntryMissing(name.to_string())),
+            Some(Value::Object(entry)) => entry,
+            Some(_) => return Err(ConfigMergeError::EntryNotObject(name.to_string())),
+        };
+        match entry.get_mut("env") {
+            Some(Value::Object(env)) => {
+                env.insert("BAT_AGENT_SESSION_ID".to_string(), Value::String(id.to_string()));
+            }
+            Some(_) => return Err(ConfigMergeError::EnvNotObject(name.to_string())),
+            None => {
+                entry.insert("env".to_string(), json!({ "BAT_AGENT_SESSION_ID": id }));
+            }
+        }
+    }
+    // An empty overlay on params without a `config` key must not create one (byte-identical to today's bare selection).
+    if had_config || !config.is_empty() {
+        if let Some(params) = _params.as_object_mut() {
+            params.insert("config".to_string(), Value::Object(config));
+        }
+    }
+    Ok(())
 }
 
 fn codex_context_window_for_model(model: &str) -> u64 {
@@ -9070,6 +9146,224 @@ mod tests {
         assert!(turn.get("config").is_none());
     }
 
+    // ---- Codex thread `config` merge (plan 3.1 / 4.1, spec section 7). Pure JSON in, JSON out: no HostContext,
+    // ---- no filesystem, no process, no network, no keyring.
+
+    const MAILROOM: &str = "mailroom";
+
+    fn overlay_none() -> ThreadConfigOverlay<'static> {
+        ThreadConfigOverlay { context_window: None, mailroom_env: None }
+    }
+
+    fn overlay_window(window: u64) -> ThreadConfigOverlay<'static> {
+        ThreadConfigOverlay { context_window: Some(window), mailroom_env: None }
+    }
+
+    fn overlay_env<'a>(id: &'a str) -> ThreadConfigOverlay<'a> {
+        ThreadConfigOverlay { context_window: None, mailroom_env: Some((MAILROOM, id)) }
+    }
+
+    fn params_with_mailroom_entry(entry: Value) -> Value {
+        json!({
+            "model": "gpt-6-astra",
+            "cwd": "/repo",
+            "config": {
+                "x": 1,
+                "mcp_servers": {
+                    "mailroom": entry,
+                    "other": { "command": "other-bin", "env": { "BAT_AGENT_SESSION_ID": "other-keep", "K": "v" } }
+                }
+            }
+        })
+    }
+
+    fn full_mailroom_entry() -> Value {
+        json!({ "command": "py", "args": ["-m", "bridge"], "env": { "A": "1" }, "startup_timeout_sec": 30 })
+    }
+
+    #[test]
+    fn codex_config_merge_context_window_preserves_other_config_fields() {
+        let mut params = json!({ "model": "m", "config": { "x": 1 } });
+        merge_thread_config(&mut params, &overlay_window(272_000)).unwrap();
+        assert_eq!(params["config"], json!({ "x": 1, "model_context_window": 272_000 }));
+        assert_eq!(params["model"], "m");
+    }
+
+    #[test]
+    fn codex_config_merge_creates_config_when_absent_and_context_window_given() {
+        let mut params = json!({ "model": "m" });
+        merge_thread_config(&mut params, &overlay_window(872_000)).unwrap();
+        assert_eq!(params["config"], json!({ "model_context_window": 872_000 }));
+    }
+
+    #[test]
+    fn codex_config_merge_empty_overlay_adds_no_config_key_and_changes_nothing() {
+        let empty = ThreadConfigOverlay { context_window: None, mailroom_env: None };
+        let mut bare = json!({ "model": "m" });
+        merge_thread_config(&mut bare, &empty).unwrap();
+        assert_eq!(bare, json!({ "model": "m" }));
+        assert!(bare.get("config").is_none(), "a bare selection must stay byte-identical: no config key");
+        let mut with_config = json!({ "model": "m", "config": { "x": 1 } });
+        merge_thread_config(&mut with_config, &empty).unwrap();
+        assert_eq!(with_config, json!({ "model": "m", "config": { "x": 1 } }));
+    }
+
+    #[test]
+    fn codex_config_merge_without_context_window_keeps_existing_model_context_window() {
+        let mut params = json!({ "config": { "model_context_window": 111, "x": 1 } });
+        merge_thread_config(&mut params, &overlay_none()).unwrap();
+        assert_eq!(params["config"]["model_context_window"], 111, "existing value must not be deleted or nulled");
+        assert_eq!(params["config"], json!({ "model_context_window": 111, "x": 1 }));
+    }
+
+    #[test]
+    fn codex_config_merge_mailroom_env_keeps_entry_command_args_env_and_other_servers() {
+        let mut params = params_with_mailroom_entry(full_mailroom_entry());
+        let before = params.clone();
+        merge_thread_config(&mut params, &overlay_env("term-1")).unwrap();
+        let entry = &params["config"]["mcp_servers"]["mailroom"];
+        assert_eq!(entry["env"], json!({ "A": "1", "BAT_AGENT_SESSION_ID": "term-1" }));
+        assert_eq!(entry["command"], before["config"]["mcp_servers"]["mailroom"]["command"]);
+        assert_eq!(entry["args"], before["config"]["mcp_servers"]["mailroom"]["args"]);
+        assert_eq!(entry["startup_timeout_sec"], 30);
+        assert_eq!(
+            params["config"]["mcp_servers"]["other"], before["config"]["mcp_servers"]["other"],
+            "another MCP server, including its own BAT_AGENT_SESSION_ID, must not be touched"
+        );
+        assert_eq!(params["config"]["x"], 1);
+        assert_eq!(params["model"], before["model"]);
+    }
+
+    #[test]
+    fn codex_config_merge_creates_env_when_the_entry_has_none() {
+        let mut params = params_with_mailroom_entry(json!({ "command": "py", "args": ["-m", "bridge"] }));
+        merge_thread_config(&mut params, &overlay_env("term-1")).unwrap();
+        let entry = &params["config"]["mcp_servers"]["mailroom"];
+        assert_eq!(entry["env"], json!({ "BAT_AGENT_SESSION_ID": "term-1" }));
+        assert_eq!(entry["command"], "py");
+        assert_eq!(entry["args"], json!(["-m", "bridge"]));
+    }
+
+    #[test]
+    fn codex_config_merge_replaces_stale_session_id_in_env() {
+        let mut params = params_with_mailroom_entry(json!({
+            "command": "py", "env": { "BAT_AGENT_SESSION_ID": "old", "A": "1" }
+        }));
+        merge_thread_config(&mut params, &overlay_env("term-new")).unwrap();
+        assert_eq!(
+            params["config"]["mcp_servers"]["mailroom"]["env"],
+            json!({ "BAT_AGENT_SESSION_ID": "term-new", "A": "1" })
+        );
+    }
+
+    #[test]
+    fn codex_config_merge_order_of_context_window_and_mailroom_env_does_not_matter() {
+        let base = params_with_mailroom_entry(full_mailroom_entry());
+        let mut window_first = base.clone();
+        merge_thread_config(&mut window_first, &overlay_window(272_000)).unwrap();
+        merge_thread_config(&mut window_first, &overlay_env("term-1")).unwrap();
+        let mut env_first = base.clone();
+        merge_thread_config(&mut env_first, &overlay_env("term-1")).unwrap();
+        merge_thread_config(&mut env_first, &overlay_window(272_000)).unwrap();
+        let mut combined = base.clone();
+        let both = ThreadConfigOverlay { context_window: Some(272_000), mailroom_env: Some((MAILROOM, "term-1")) };
+        merge_thread_config(&mut combined, &both).unwrap();
+        assert_eq!(window_first, env_first);
+        assert_eq!(window_first, combined);
+        assert_eq!(combined["config"]["model_context_window"], 272_000);
+        assert_eq!(combined["config"]["mcp_servers"]["mailroom"]["env"]["BAT_AGENT_SESSION_ID"], "term-1");
+        assert_eq!(combined["config"]["x"], 1);
+    }
+
+    #[test]
+    fn codex_config_merge_two_shared_sessions_do_not_mix_ids_and_leave_base_untouched() {
+        let base = params_with_mailroom_entry(full_mailroom_entry());
+        let snapshot = base.clone();
+        let mut session_a = base.clone();
+        let mut session_b = base.clone();
+        merge_thread_config(&mut session_a, &overlay_env("term-A")).unwrap();
+        merge_thread_config(&mut session_b, &overlay_env("term-B")).unwrap();
+        let id = |v: &Value| v["config"]["mcp_servers"]["mailroom"]["env"]["BAT_AGENT_SESSION_ID"].clone();
+        assert_eq!(id(&session_a), "term-A");
+        assert_eq!(id(&session_b), "term-B");
+        assert!(!session_a.to_string().contains("term-B"), "session A must not contain session B's id");
+        assert!(!session_b.to_string().contains("term-A"), "session B must not contain session A's id");
+        assert_eq!(base, snapshot, "the shared base config must not be modified");
+    }
+
+    fn assert_merge_rejected(mut params: Value, overlay: ThreadConfigOverlay<'_>, expected: ConfigMergeError) {
+        let before = params.clone();
+        let result = merge_thread_config(&mut params, &overlay);
+        assert_eq!(result, Err(expected));
+        assert_eq!(params, before, "on error the params must be exactly as before (no partial merge, no silent loss)");
+    }
+
+    #[test]
+    fn codex_config_merge_rejects_config_that_is_a_string_and_leaves_params_untouched() {
+        assert_merge_rejected(json!({ "config": "oops" }), overlay_window(272_000), ConfigMergeError::ConfigNotObject);
+    }
+
+    #[test]
+    fn codex_config_merge_rejects_config_that_is_an_array_and_leaves_params_untouched() {
+        assert_merge_rejected(json!({ "config": [1, 2] }), overlay_env("t"), ConfigMergeError::ConfigNotObject);
+    }
+
+    #[test]
+    fn codex_config_merge_rejects_mcp_servers_that_is_not_an_object_and_leaves_params_untouched() {
+        assert_merge_rejected(
+            json!({ "config": { "x": 1, "mcp_servers": "oops" } }),
+            overlay_env("t"),
+            ConfigMergeError::McpServersNotObject,
+        );
+    }
+
+    #[test]
+    fn codex_config_merge_rejects_missing_entry_and_leaves_params_untouched() {
+        assert_merge_rejected(
+            json!({ "config": { "mcp_servers": { "other": { "command": "o" } } } }),
+            overlay_env("t"),
+            ConfigMergeError::EntryMissing(MAILROOM.to_string()),
+        );
+    }
+
+    #[test]
+    fn codex_config_merge_rejects_absent_mcp_servers_when_an_entry_is_required() {
+        assert_merge_rejected(
+            json!({ "config": { "x": 1 } }),
+            overlay_env("t"),
+            ConfigMergeError::EntryMissing(MAILROOM.to_string()),
+        );
+    }
+
+    #[test]
+    fn codex_config_merge_rejects_entry_that_is_not_an_object_and_leaves_params_untouched() {
+        assert_merge_rejected(
+            json!({ "config": { "mcp_servers": { "mailroom": "oops" } } }),
+            overlay_env("t"),
+            ConfigMergeError::EntryNotObject(MAILROOM.to_string()),
+        );
+    }
+
+    #[test]
+    fn codex_config_merge_rejects_env_that_is_not_an_object_and_leaves_params_untouched() {
+        assert_merge_rejected(
+            json!({ "config": { "mcp_servers": { "mailroom": { "command": "py", "env": "oops" } } } }),
+            overlay_env("t"),
+            ConfigMergeError::EnvNotObject(MAILROOM.to_string()),
+        );
+    }
+
+    #[test]
+    fn codex_config_merge_is_atomic_when_one_overlay_part_is_invalid() {
+        // the context window part alone would succeed; the invalid mailroom part must stop it from being applied.
+        let both = ThreadConfigOverlay { context_window: Some(272_000), mailroom_env: Some((MAILROOM, "t")) };
+        assert_merge_rejected(
+            json!({ "config": { "x": 1, "mcp_servers": { "other": { "command": "o" } } } }),
+            both,
+            ConfigMergeError::EntryMissing(MAILROOM.to_string()),
+        );
+    }
+
     #[test]
     fn codex_effort_normalization_preserves_all_supported_tiers() {
         for effort in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] {
@@ -10394,5 +10688,96 @@ invalid json
             ConnectionReuse::Missing
         ));
         assert!(state.inner.connection.try_lock().unwrap().is_none());
+    }
+
+    // ---- Wiring of `apply_codex_context_window_override` onto `merge_thread_config` (plan 3.1 point 6).
+    // ---- Pure JSON, written before the wiring. The builders always create `params` without a `config` key, so
+    // ---- only calling the apply function on params that already carry a `config` can tell overwrite from merge.
+
+    fn params_with_existing_config() -> Value {
+        json!({
+            "model": "gpt-6-astra",
+            "cwd": "/repo",
+            "config": {
+                "x": 1,
+                "mcp_servers": { "other": { "command": "other-bin", "env": { "K": "v" } } }
+            }
+        })
+    }
+
+    #[test]
+    fn codex_context_window_override_keeps_existing_config_fields_when_adding_the_window() {
+        let mut params = params_with_existing_config();
+        apply_codex_context_window_override(&mut params, "gpt-6-astra:872k");
+        assert_eq!(
+            params,
+            json!({
+                "model": "gpt-6-astra",
+                "cwd": "/repo",
+                "config": {
+                    "x": 1,
+                    "mcp_servers": { "other": { "command": "other-bin", "env": { "K": "v" } } },
+                    "model_context_window": 872_000
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn codex_context_window_override_replaces_only_the_old_window_and_keeps_other_config_fields() {
+        let mut params = json!({ "config": { "model_context_window": 111, "x": 1 } });
+        apply_codex_context_window_override(&mut params, "gpt-6-astra:272k");
+        assert_eq!(params["config"], json!({ "model_context_window": 272_000, "x": 1 }));
+    }
+
+    #[test]
+    fn codex_context_window_override_creates_config_with_only_the_window_when_none_exists() {
+        let mut params = json!({ "model": "gpt-6-astra", "cwd": "/repo" });
+        apply_codex_context_window_override(&mut params, "gpt-6-astra:872k");
+        assert_eq!(
+            params,
+            json!({ "model": "gpt-6-astra", "cwd": "/repo", "config": { "model_context_window": 872_000 } })
+        );
+    }
+
+    #[test]
+    fn codex_context_window_override_without_a_preset_leaves_existing_config_untouched() {
+        let mut params = params_with_existing_config();
+        apply_codex_context_window_override(&mut params, "gpt-6-astra");
+        assert_eq!(params, params_with_existing_config());
+    }
+
+    #[test]
+    fn codex_context_window_override_without_a_preset_adds_no_config_key() {
+        let mut params = json!({ "model": "gpt-6-astra", "cwd": "/repo" });
+        apply_codex_context_window_override(&mut params, "gpt-6-astra");
+        assert_eq!(params, json!({ "model": "gpt-6-astra", "cwd": "/repo" }));
+    }
+
+    #[test]
+    fn codex_thread_start_params_with_a_preset_differ_from_the_bare_selection_only_by_config() {
+        let bare = build_thread_start_params("gpt-6-astra", "/repo", "on-request", "workspace-write");
+        let mut preset =
+            build_thread_start_params("gpt-6-astra:872k", "/repo", "on-request", "workspace-write");
+        assert_eq!(preset["config"], json!({ "model_context_window": 872_000 }));
+        preset.as_object_mut().unwrap().remove("config");
+        assert_eq!(preset, bare);
+    }
+
+    #[test]
+    fn codex_thread_resume_params_with_a_preset_differ_from_the_bare_selection_only_by_config() {
+        let bare = build_thread_resume_params("thread-1", "gpt-6-astra", "/repo", "on-request", "workspace-write");
+        let mut preset =
+            build_thread_resume_params("thread-1", "gpt-6-astra:272k", "/repo", "on-request", "workspace-write");
+        assert_eq!(preset["config"], json!({ "model_context_window": 272_000 }));
+        preset.as_object_mut().unwrap().remove("config");
+        assert_eq!(preset, bare);
+    }
+
+    #[test]
+    #[should_panic(expected = "must be absent or a JSON object")]
+    fn codex_context_window_override_panics_when_existing_config_is_not_a_json_object() {
+        let mut params = json!({ "model": "gpt-6-astra", "config": "not-an-object" });
+        apply_codex_context_window_override(&mut params, "gpt-6-astra:872k");
     }
 }

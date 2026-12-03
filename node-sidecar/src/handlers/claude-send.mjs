@@ -58,6 +58,7 @@ import { resolveClaudeCliBinaryWithInstall } from './claude-auth.mjs'
 import { buildCanUseTool } from './claude-permission.mjs'
 import { invalidateSessionCommandCache } from './claude-readonly.mjs'
 import { LiveQuery } from '../lib/live-query.mjs'
+import { monoNowNs, clockEpoch } from '../lib/mono-clock.mjs'
 import { isCodexSession, sendCodexMessage, isCodexAgentPreset } from './codex.mjs'
 import { isAgySession, sendAgyMessage, isAgyAgentPreset, interruptAgyTurn } from './agy.mjs'
 
@@ -109,18 +110,165 @@ function pruneClientMessageRequests(session) {
   }
 }
 
+// `accepted` on a duplicate comes only from the flag the original request set
+// when its prompt reached the SDK. It is never inferred from the stored result:
+// an SDK stub reply is `ok: true` without anything having been accepted.
+//
+// A requireIdle request also recorded when it was committed and accepted
+// (decimal strings, written once); a duplicate returns those original values.
 function duplicateClientMessageResult(record) {
+  const accepted = record?.acceptedByRequest === true ? { accepted: true } : {}
+  const times = {
+    ...(typeof record?.committedMonoNs === 'string' ? { committedMonoNs: record.committedMonoNs } : {}),
+    ...(typeof record?.acceptedMonoNs === 'string' ? { acceptedMonoNs: record.acceptedMonoNs } : {}),
+  }
   if (record?.status === 'pending') {
-    return { ok: true, duplicate: true, pending: true }
+    return { ok: true, duplicate: true, pending: true, ...accepted, ...times }
   }
   if (record?.status === 'rejected') {
     throw new Error(record.error || 'previous send failed')
   }
   const result = record?.result
   if (result && typeof result === 'object' && !Array.isArray(result)) {
-    return { ...result, duplicate: true }
+    return { ...result, duplicate: true, ...accepted, ...times }
   }
-  return { ok: true, duplicate: true, result }
+  return { ok: true, duplicate: true, result, ...accepted, ...times }
+}
+
+// Why a `requireIdle` send must be refused, or null when the session is idle.
+// runtimeStatus is checked on its own: during SDK startup it is already set
+// while `streaming` is still false.
+function requireIdleBusyReason(s) {
+  if (s.streaming) return 'streaming'
+  if (s.sendQueue) return 'queued'
+  if (s.pendingPermissions?.size) return 'pending_permission'
+  if (s.pendingAskUser?.size) return 'pending_ask_user'
+  if (s.isResting) return 'resting'
+  if (s.runtimeStatus) return 'runtime_status'
+  return null
+}
+
+const MAX_MONO_NS = 2n ** 64n - 1n
+const NOT_AFTER_PATTERN = /^\d{1,20}$/
+
+function requireIdleBusyRefusal(s, sid) {
+  const reason = requireIdleBusyReason(s)
+  if (!reason) return null
+  logInfo(`claude.sendMessage(${sid}): requireIdle refused reason=${reason}`)
+  return { ok: false, busy: true, reason }
+}
+
+// The deadline fields are read only for requireIdle sends. Order: clock_unverified, then expired.
+// Compared as BigInt: a Number cannot tell 2^53 from 2^53+1.
+function requireIdleDeadlineRefusal(params, sid, now) {
+  const raw = params?.notAfterMonoNs
+  if (raw === undefined) return null
+  let notAfter = null
+  if (typeof raw === 'string' && NOT_AFTER_PATTERN.test(raw)) {
+    const value = BigInt(raw)
+    if (value <= MAX_MONO_NS) notAfter = value
+  }
+  let detail = null
+  if (notAfter === null) detail = 'invalid_not_after'
+  else if (params.clockEpoch === undefined || params.clockEpoch === null) detail = 'missing_clock_epoch'
+  else if (params.clockEpoch !== clockEpoch()) detail = 'clock_epoch_mismatch'
+  if (detail) {
+    logWarn(`claude.sendMessage(${sid}): requireIdle refused clock_unverified detail=${detail}`)
+    return { ok: false, busy: true, reason: 'clock_unverified', detail }
+  }
+  if (now >= notAfter) {
+    logInfo(`claude.sendMessage(${sid}): requireIdle refused expired`)
+    return { ok: false, expired: true }
+  }
+  return null
+}
+
+function requireIdlePrecheck(s, sid, params, now) {
+  return requireIdleDeadlineRefusal(params, sid, now) ?? requireIdleBusyRefusal(s, sid)
+}
+
+// Same test ensureLiveQuery uses to keep a live query instead of rebuilding it.
+function liveQueryReusable(s, fastModeSnapshot) {
+  return Boolean(s.liveQuery && !s.liveQuery.isClosed && s.liveQueryFastMode === effectiveFastMode(fastModeSnapshot))
+}
+
+function liveQueryReady(s) {
+  refreshFastMode(s)
+  return liveQueryReusable(s, snapshotFastMode(s))
+}
+
+// Check run immediately before the dedup record write: the caller must not await between the two.
+function requireIdleFinalRefusal(s, sid, params, now) {
+  const refusal = requireIdlePrecheck(s, sid, params, now)
+  if (refusal) return refusal
+  return liveQueryReady(s) ? null : { ok: false, busy: true, reason: 'not_ready' }
+}
+
+const NOT_READY = Object.freeze({ ok: false, busy: true, reason: 'not_ready' })
+
+// One warm-up operation. `cancelled` is set by Esc (interruptTurn/abortSession) through s.pendingSendCancel, so a send
+// still warming up is stopped like a queued one. ownsSession() is false once the session was stopped or reloaded: from
+// then on the session state belongs to someone else and this warm-up must not close, clear or commit anything.
+function requireIdleWarmUpOp(s, sessionId) {
+  const generation = s.runtimeGeneration || 0
+  const op = {
+    cancelled: false,
+    ownsSession: () => sessions.get(sessionId) === s && !s.reloading && (s.runtimeGeneration || 0) === generation,
+  }
+  op.isCurrent = () => op.ownsSession() && !op.cancelled
+  return op
+}
+
+// Warm-up: bring up the live query without a prompt or a turn. Resolves to null (ready) or the refusal reply; never rejects.
+// A failed or cancelled warm-up is cleaned up first (the live query it created closed, its runtimeStatus cleared) so
+// not_ready means nothing was sent. Cleanup only happens while the warm-up still owns the session (see ownsSession).
+async function warmUpLiveQuery(s, sessionId, sid, op) {
+  refreshFastMode(s)
+  const fastModeSnapshot = snapshotFastMode(s)
+  setRuntimeStatus(s, sessionId, 'starting', 'Preparing Claude request.')
+  const clearOwnStatus = () => { if (op.ownsSession() && s.runtimeStatus === 'starting') clearRuntimeStatus(s, sessionId) }
+  try {
+    const sdk = await loadAnthropicSdk()
+    if (!op.isCurrent() || !sdk || typeof sdk.query !== 'function') {
+      logWarn(`claude.sendMessage(${sid}): requireIdle warm-up not ready (sdk ${sdk ? 'present' : 'unavailable'}, owns=${op.ownsSession()}, cancelled=${op.cancelled})`)
+      clearOwnStatus()
+      return NOT_READY
+    }
+    const live = await ensureLiveQuery(s, sessionId, sdk, undefined, op.isCurrent, fastModeSnapshot)
+    if (!op.isCurrent()) {
+      logWarn(`claude.sendMessage(${sid}): requireIdle warm-up superseded (owns=${op.ownsSession()}, cancelled=${op.cancelled})`)
+      if (op.ownsSession() && s.liveQuery === live) closeLiveQuery(s)
+      clearOwnStatus()
+      return NOT_READY
+    }
+    clearOwnStatus()
+    return null
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    logWarn(`claude.sendMessage(${sid}): requireIdle warm-up failed: ${message}`)
+    if (op.ownsSession()) closeLiveQuery(s)
+    clearOwnStatus()
+    if (message === sessionCwdMissingOnHostError(sessionId, sessionCwd(s))) {
+      return { ok: false, error: message, rejected: 'workspace_missing' }
+    }
+    return NOT_READY
+  }
+}
+
+// Exclusive: s.liveQueryWarmUp makes every queued send wait for the warm-up, so no second SDK query is created
+// (a reload drops it). `retry(op)` re-enters the handler for the final check and commit once the warm-up is ready.
+function startRequireIdleWarmUp(s, sessionId, sid, retry) {
+  const op = requireIdleWarmUpOp(s, sessionId)
+  s.pendingSendCancel = op
+  const warmUp = warmUpLiveQuery(s, sessionId, sid, op)
+  s.liveQueryWarmUp = warmUp
+  return warmUp.then(refusal => {
+    if (s.liveQueryWarmUp === warmUp) s.liveQueryWarmUp = null
+    if (s.pendingSendCancel === op) s.pendingSendCancel = null
+    if (refusal) return refusal
+    if (!op.isCurrent()) return NOT_READY
+    return retry(op)
+  })
 }
 
 function batDebugEnabled() {
@@ -1141,6 +1289,8 @@ export async function reloadClaudeSession(sessionId) {
   // A stuck old RPC must not keep future sends chained behind a dead agent.
   // Generation checks still cancel every detached queued request.
   s.sendQueue = null
+  // Same for a requireIdle warm-up of the previous generation: it can no longer commit, so nothing waits for it.
+  s.liveQueryWarmUp = null
   const hadWork = s.streaming || previousQueue || s.activeTasks?.size || s.pendingPermissions?.size || s.pendingAskUser?.size
   const token = Symbol('session-reload')
   s.reloadToken = token
@@ -1227,7 +1377,7 @@ export async function reloadClaudeSession(sessionId) {
 // `onAccepted` is called once the prompt has been handed to the SDK, which is
 // what answers the sendMessage RPC. Everything after that point — success,
 // error, interrupt — reaches the renderer as claude:* events instead.
-async function performSendMessage(params, onAccepted) {
+async function performSendMessage(params, onAccepted, { reuseOnly = false } = {}) {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) {
     throw new Error('claude.sendMessage: missing sessionId')
@@ -1258,9 +1408,10 @@ async function performSendMessage(params, onAccepted) {
   s.turnFastMode = fastModeSnapshot.fastMode
   setRuntimeStatus(s, sessionId, 'starting', 'Preparing Claude request.')
 
-  const sdk = await loadAnthropicSdk()
+  // reuseOnly: a committed requireIdle send never takes the slow path (no SDK load, no rebuild).
+  const sdk = reuseOnly ? null : await loadAnthropicSdk()
   if (!isCurrent()) return { ok: false, cancelled: true }
-  if (!sdk || typeof sdk.query !== 'function') {
+  if (!reuseOnly && (!sdk || typeof sdk.query !== 'function')) {
     logWarn(`claude.sendMessage: SDK unavailable, returning stub for session ${sessionId}`)
     clearRuntimeStatus(s, sessionId)
     const message = {
@@ -1277,6 +1428,15 @@ async function performSendMessage(params, onAccepted) {
   }
 
   const userMessage = buildUserMessage(prompt, images)
+  if (reuseOnly && !liveQueryReusable(s, fastModeSnapshot)) {
+    const errMsg = 'Claude live query closed after the message was committed; it was not rebuilt'
+    logWarn(`claude.sendMessage(${sid}): ${errMsg}`)
+    clearRuntimeStatus(s, sessionId)
+    clearSessionStream(s)
+    sendEvent('claude:error', { sessionId, error: errMsg })
+    sendEvent('claude:turn-end', { sessionId, payload: { reason: 'error' } })
+    return { ok: false, error: errMsg }
+  }
   let live
   try {
     live = await ensureLiveQuery(s, sessionId, sdk, prompt, isCurrent, fastModeSnapshot)
@@ -1384,7 +1544,10 @@ async function performSendMessage(params, onAccepted) {
   }
 }
 
-registerHandler('claude.sendMessage', async (params) => {
+// `afterWarmUp` (the warm-up operation) is passed only by the handler's own re-entry once a requireIdle warm-up is ready:
+// the second pass repeats the preflight and the duplicate lookup and then runs the final check and the commit without an
+// await in between.
+registerHandler('claude.sendMessage', async function handleSendMessage(params, afterWarmUp = false) {
   const sessionId = params?.sessionId
   if (typeof sessionId !== 'string' || !sessionId) {
     throw new Error('claude.sendMessage: missing sessionId')
@@ -1399,7 +1562,11 @@ registerHandler('claude.sendMessage', async (params) => {
     sessions.delete(sessionId)
     throw new Error(missingSessionCwdError(sessionId))
   }
-  if (s.reloading) throw new Error('Session is reloading; wait before sending a message')
+  const requireIdle = params?.requireIdle === true
+  if (s.reloading) {
+    if (requireIdle) return { ok: false, busy: true, reason: 'reloading' }
+    throw new Error('Session is reloading; wait before sending a message')
+  }
   const sid = shortSessionId(sessionId)
   const prompt = typeof params?.prompt === 'string' ? params.prompt : ''
   const images = Array.isArray(params?.images) ? params.images : null
@@ -1419,11 +1586,37 @@ registerHandler('claude.sendMessage', async (params) => {
       logWarn(`claude.sendMessage(${sid}): duplicate clientMessageId ignored status=${existing.status}`)
       return duplicateClientMessageResult(existing)
     }
+  }
+  // After the duplicate lookup (a resend of an accepted message is answered as
+  // a duplicate even though that message made the session busy) and before
+  // anything is written. A requireIdle send that needs a warm-up returns its
+  // promise here (no await in this handler); the re-entry passes through this
+  // same code. From the final check to the record write below there is no
+  // await, so a refusal leaves no dedup record, no user echo and no queue entry.
+  let committedMonoNs = null
+  if (requireIdle) {
+    if (isCodexSession(sessionId)) {
+      const refusal = requireIdleBusyRefusal(s, sid)
+      if (refusal) return refusal
+    } else {
+      if (!afterWarmUp && !liveQueryReady(s)) {
+        const early = requireIdlePrecheck(s, sid, params, monoNowNs())
+        if (early) return early
+        return startRequireIdleWarmUp(s, sessionId, sid, op => handleSendMessage(params, op))
+      }
+      if (afterWarmUp && !afterWarmUp.isCurrent()) return NOT_READY
+      const commitNs = monoNowNs()
+      const refusal = requireIdleFinalRefusal(s, sid, params, commitNs)
+      if (refusal) return refusal
+      committedMonoNs = String(commitNs)
+    }
+  }
+  let record = null
+  if (requestId) {
     pruneClientMessageRequests(s)
-    s.clientMessageRequests.set(requestId, {
-      status: 'pending',
-      acceptedAt: Date.now(),
-    })
+    record = { status: 'pending', acceptedAt: Date.now() }
+    if (committedMonoNs !== null) record.committedMonoNs = committedMonoNs
+    s.clientMessageRequests.set(requestId, record)
   }
   if (!isCodexSession(sessionId) && !isAgySession(sessionId)) {
     emitUserEcho(params, sessionId, prompt, images)
@@ -1450,12 +1643,19 @@ registerHandler('claude.sendMessage', async (params) => {
   let markAccepted
   let acked = false
   const accepted = new Promise(resolve => { markAccepted = resolve })
+  let acceptedMonoNs = null
   const onAccepted = () => {
+    if (committedMonoNs !== null) {
+      acceptedMonoNs = String(monoNowNs())
+      if (record) record.acceptedMonoNs = acceptedMonoNs
+    }
+    if (record) record.acceptedByRequest = true
     acked = true
     markAccepted()
   }
   const previous = s.sendQueue || Promise.resolve()
   const run = previous.catch(() => {}).then(async () => {
+    if (s.liveQueryWarmUp) await s.liveQueryWarmUp
     if (sessions.get(sessionId) !== s) {
       return { ok: false, error: 'session stopped' }
     }
@@ -1464,15 +1664,14 @@ registerHandler('claude.sendMessage', async (params) => {
       return { ok: false, cancelled: true }
     }
     s.pendingSendCancels?.delete(cancelToken)
-    return performSendMessage(params, onAccepted)
+    return performSendMessage(params, onAccepted, { reuseOnly: committedMonoNs !== null })
   })
   const queued = run.finally(() => {
     s.pendingSendCancels?.delete(cancelToken)
     if (s.sendQueue === queued) s.sendQueue = null
   })
   s.sendQueue = queued
-  if (requestId) {
-    const record = s.clientMessageRequests.get(requestId)
+  if (record) {
     queued.then(
       result => {
         if (s.clientMessageRequests.get(requestId) !== record) return
@@ -1506,9 +1705,12 @@ registerHandler('claude.sendMessage', async (params) => {
   // stopped session, an SDK stub reply, or ensureLiveQuery failing. Those all
   // still resolve to their real result, which is what keeps the renderer's
   // no-cwd recovery retry working.
+  const committed = committedMonoNs === null ? {} : { committedMonoNs }
   return Promise.race([
-    accepted.then(() => ({ ok: true, accepted: true, queued: wasQueued })),
-    queued,
+    accepted.then(() => ({ ok: true, accepted: true, queued: wasQueued, ...committed, ...(acceptedMonoNs === null ? {} : { acceptedMonoNs }) })),
+    committedMonoNs === null ? queued : queued.then(result => (
+      result && typeof result === 'object' && !Array.isArray(result) ? { ...result, ...committed } : result
+    )),
   ])
 })
 
