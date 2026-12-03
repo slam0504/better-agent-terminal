@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url'
 import { registerHandler, handlers, dispatch, sendEvent, writeMessage, __setSendEventForTests } from './lib/protocol.mjs'
 import { initLogger, getLogPath, attachProcessHooks, __setLogPathOverrideForTests } from './lib/logger.mjs'
 import { sessions } from './lib/state.mjs'
+import { monoNowNs, clockEpoch } from './lib/mono-clock.mjs'
 import { loadAnthropicSdk, __setSdkOverrideForTests } from './lib/sdk-loader.mjs'
 import { __setProjectsDirOverrideForTests, __normalizeMainPath } from './lib/data-paths.mjs'
 import {
@@ -119,6 +120,10 @@ registerHandler('ping', async (params) => {
 // resolved path of the sidecar's append-only debug log so the renderer
 // (or a future bug-report flow) can surface it to the user.
 registerHandler('sidecar.getLogPath', async () => ({ path: getLogPath() }))
+
+// sidecar.clockPing — current reading of the sidecar's monotonic clock (decimal string, ns) plus the process-generation
+// string a requireIdle deadline must echo back. The epoch does not prove the clock was verified; the caller does that.
+registerHandler('sidecar.clockPing', async () => ({ ok: true, monoNs: String(monoNowNs()), clockEpoch: clockEpoch() }))
 
 // Re-export the test-visible surface. server.test.mjs imports these
 // directly off the module, so every name listed below must be present.
