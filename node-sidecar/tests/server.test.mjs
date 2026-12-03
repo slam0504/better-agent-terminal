@@ -1544,7 +1544,7 @@ async function inProcess() {
     await idempotentTurnStarted
     const duplicatePending = await dispatch({ jsonrpc: '2.0', id: 2293, method: 'claude.sendMessage',
       params: { sessionId: 'idempotent-1', prompt: 'only once', clientMessageId: 'user-fixed-1' } })
-    assert.deepEqual(duplicatePending.result, { ok: true, duplicate: true, pending: true })
+    assert.deepEqual(duplicatePending.result, { ok: true, duplicate: true, pending: true, accepted: true })
     assert.deepEqual(idempotentPrompts, ['only once'])
     assert.equal(
       idempotentEvents.filter(e => e.name === 'claude:message' && e.payload?.message?.role === 'user').length,
