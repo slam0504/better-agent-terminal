@@ -1,0 +1,24 @@
+=== start 2026-12-04 00:13:53 +0800
+OK：整合分支頂端是 4.7 驗證紀錄，遠端 main 仍是驗證時的版本（FINAL=b7a29a3ef9ac915776e69846363434faa679c0c5 MAIN_BASE=f4d616a34ce2d9ea9652a06f3dbba6a75adc6a5e）
+Already on 'main'
+Your branch is up to date with 'origin/main'.
+Already up to date.
+Merge made by the 'ort' strategy.
+ docs/plans/2026-12-03-agents-scan-test.md | 121 ++++++++++++++++++++++++++++++
+ src-tauri/src/commands/shell.rs           |  16 +++-
+ 2 files changed, 136 insertions(+), 1 deletion(-)
+ create mode 100644 docs/plans/2026-12-03-agents-scan-test.md
+To github.com:slam0504/better-agent-terminal.git
+   f4d616a..20a69fc  main -> main
+OK：推送後核對通過（main=20a69fca18597950508fe8a27ddf0cb2f8b5f022 parents=f4d616a34ce2d9ea9652a06f3dbba6a75adc6a5e b7a29a3ef9ac915776e69846363434faa679c0c5 tree=e1764760fc53065c7920a3ff4e765160d66a69c8）
+*   20a69fc Merge branch 'feat/agents-scan-test'
+|\  
+| * b7a29a3 chore(verify): agents-scan-test 合併回 main 前整合驗證通過
+| *   8003132 Merge commit 'f4d616a34ce2d9ea9652a06f3dbba6a75adc6a5e' into feat/agents-scan-test
+| |\  
+| |/  
+|/|   
+* |   f4d616a Merge pull request #5 from slam0504/int/s3-phase2a
+|\ \  
+| * | 7073993 test(tauri): make the reveal-target fallback test platform independent
+=== end 2026-12-04 00:14:04 +0800

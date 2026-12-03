@@ -37,3 +37,13 @@
 - 發生什麼事：(1) 4.7 衝突備註要求在 1a 失敗後解衝突、執行接續行再接 1b，但跨工具呼叫時 MAIN_BASE 會消失，所以整合者把 1a、衝突處理、接續行、1b 寫成同一支腳本。(2) 整合者自加的衝突處理核對鏈有一項失敗（相對 main 差異清單漏列規劃書），但草案接續行只檢查工作目錄乾淨，不依賴前一段結果，因此流程繼續並推送了驗證紀錄。事後補跑未執行的核對全部成立，實質內容無誤，但屬「核對失敗未停止」。(3) `<驗證指令>` 前加入環境準備（pnpm install、build:tauri-sidecar），因 main 更動 lockfile 與 node-sidecar。
 - 建議：腳本中自加的核對應以 `|| exit 1` 或把接續行串在其後，避免失敗後仍進入下一段；是否修訂草案由人決定。
 - 時間：1a 到推送約 69 秒（target 有快取）。
+
+## 2026-12-04 agents-scan-test 4.7 步驟 2–3（整合者）
+- 草案小節：4.7 步驟 2、3；skill 第 6 節調整 1。
+- 發生什麼事：main 主 checkout 有未追蹤的 `.pnpm-store/`（pnpm v10 store 空骨架，0 個檔案，12/1 建立；`node_modules/.modules.yaml` 的 storeDir 指向全域 store），步驟 3 的乾淨檢查會擋下。使用者核定確認來源後保留，加入主 checkout 的 `.git/info/exclude`，重新核對 porcelain 為 0 行，沒有略過檢查。
+- 步驟 2 與 3 寫成同一支腳本（`agents-scan-test/evidence/integ-47d-merge-main.sh`）執行，步驟 2 後段加核定版本鎖定（FINAL=b7a29a3、Main-Base=f4d616a），推送後核對遠端 main、兩個 parent 與檔案樹。全部通過，main=20a69fc。推送被拒時腳本只停止，不自動執行草案的 reset。
+
+## 2026-12-04 agents-scan-test 4.8 清理（整合者）
+- 草案小節：4.8。
+- 發生什麼事：p2、p3 因 4.6 延後，沒有同 Phase 的 `Validated-SHA` commit，草案原條件會擋下。使用者核定流程例外：p2、p3 改為核對 `agents-scan-test/shared-verification-48.md`（共同驗證 192db23→8eac514、b7a29a3→8003132、祖先關係、對照紀錄已推送）。p1 照原條件。其餘條件全部保留。
+- 建議：草案可補「延後驗證時一個驗證紀錄涵蓋多個階段」的 4.8 核對寫法；是否修訂由人決定。
