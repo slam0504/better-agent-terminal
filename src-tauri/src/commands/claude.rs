@@ -6685,7 +6685,7 @@ mod tests {
     }
 
     #[test]
-    fn supported_agents_native_reads_frontmatter() {
+    fn scan_agents_dir_reads_frontmatter() {
         let base = temp_data_dir("supported-agents");
         let agent_dir = base.join(".claude").join("agents");
         fs::create_dir_all(&agent_dir).unwrap();
@@ -6695,7 +6695,7 @@ mod tests {
         )
         .unwrap();
 
-        let agents = supported_agents_native(&base);
+        let agents = scan_agents_dir(&agent_dir);
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].name, "reviewer");
         assert_eq!(agents[0].description, "Review code");
