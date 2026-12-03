@@ -1,0 +1,16 @@
+Lockfile is up to date, resolution step is skipped
+Already up to date
+
+Done in 4.6s using pnpm v10.33.2
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 0, reused 1, downloaded 0, added 0
+Packages: -7
+-------
+Progress: resolved 0, reused 7, downloaded 0, added 0, done
+
+Done in 294ms using pnpm v10.33.2
+
+> better-agent-terminal@0.0.1-dev build:tauri-sidecar /Users/eason/playground/external/better-agent-terminal-integ
+> node scripts/build-node-sidecar.mjs
+
+[build-node-sidecar] bundled /Users/eason/playground/external/better-agent-terminal-integ/node-sidecar/src/server.mjs -> /Users/eason/playground/external/better-agent-terminal-integ/node-sidecar/dist/server.mjs

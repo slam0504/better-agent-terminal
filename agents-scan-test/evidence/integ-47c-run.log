@@ -1,0 +1,29 @@
+=== start 2026-12-04 00:04:16 +0800
+Auto-merging src-tauri/src/commands/shell.rs
+Merge made by the 'ort' strategy.
+ node-sidecar/src/handlers/claude-send.mjs          | 236 ++++++-
+ node-sidecar/src/lib/mono-clock.mjs                |  20 +
+ node-sidecar/src/server.mjs                        |   5 +
+ .../tests/claude-send-cwd-boundary.test.mjs        | 195 ++++++
+ node-sidecar/tests/claude-send-deadline.test.mjs   | 696 +++++++++++++++++++++
+ .../tests/claude-send-require-idle.test.mjs        | 413 ++++++++++++
+ .../tests/claude-send-s13-interaction.test.mjs     | 318 ++++++++++
+ node-sidecar/tests/server.test.mjs                 |   2 +-
+ src-tauri/src/codex_app_server.rs                  | 387 +++++++++++-
+ 9 files changed, 2253 insertions(+), 19 deletions(-)
+ create mode 100644 node-sidecar/src/lib/mono-clock.mjs
+ create mode 100644 node-sidecar/tests/claude-send-cwd-boundary.test.mjs
+ create mode 100644 node-sidecar/tests/claude-send-deadline.test.mjs
+ create mode 100644 node-sidecar/tests/claude-send-require-idle.test.mjs
+ create mode 100644 node-sidecar/tests/claude-send-s13-interaction.test.mjs
+OK：受測版本 8003132fba72027a0adb7103006443c7a34a6adb，main 基準 f4d616a34ce2d9ea9652a06f3dbba6a75adc6a5e
+OK：內容核對通過（相對 main 只差規劃書與 p3 shell.rs）
+[feat/agents-scan-test b7a29a3] chore(verify): agents-scan-test 合併回 main 前整合驗證通過
+To github.com:slam0504/better-agent-terminal.git
+   76d8c5d..b7a29a3  feat/agents-scan-test -> feat/agents-scan-test
+OK：全部完成
+HEAD=b7a29a3ef9ac915776e69846363434faa679c0c5 PORCELAIN_LINES=0
+b7a29a3 chore(verify): agents-scan-test 合併回 main 前整合驗證通過
+8003132 Merge commit 'f4d616a34ce2d9ea9652a06f3dbba6a75adc6a5e' into feat/agents-scan-test
+f4d616a Merge pull request #5 from slam0504/int/s3-phase2a
+=== end 2026-12-04 00:05:17 +0800
