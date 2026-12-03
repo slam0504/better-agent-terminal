@@ -1,0 +1,20 @@
+=== start 2026-12-04 00:16:10 +0800
+OK：origin/main = 20a69fca18597950508fe8a27ddf0cb2f8b5f022
+To github.com:slam0504/better-agent-terminal.git
+ - [deleted]         feat/agents-scan-test-p1-scan-dir
+OK：p1 清理完成（Reviewed-SHA ce5b21570ac969582f44d715342150009b7ae362）
+OK：p2 共同驗證核對通過（squash 13c4c10a8d8372e30fc719443e5a724bdeb90396）
+To github.com:slam0504/better-agent-terminal.git
+ - [deleted]         feat/agents-scan-test-p2-login-deadline
+OK：p2 清理完成（Reviewed-SHA c78120d5f311cadd9862d9d3e6cb35e4404cf03a）
+OK：p3 共同驗證核對通過（squash d786b0f6d6ae1a9c9e1ed4d50373af9889a8d1e5）
+To github.com:slam0504/better-agent-terminal.git
+ - [deleted]         feat/agents-scan-test-p3-shell-reveal
+OK：p3 清理完成（Reviewed-SHA 4bda7787bba5835adace8bbef774531025fd718e）
+/Users/eason/playground/external/better-agent-terminal         20a69fc [main]
+/Users/eason/playground/external/better-agent-terminal-integ   b7a29a3 [feat/agents-scan-test]
+/Users/eason/playground/external/better-agent-terminal-records 5ce44fc [workflow-records]
+/Users/eason/playground/project/bat-mailroom/bat-phase2a       3b6a27e [feat/mailroom-delivery-phase2a]
+* feat/agents-scan-test
+  remotes/origin/feat/agents-scan-test
+=== end 2026-12-04 00:16:44 +0800
