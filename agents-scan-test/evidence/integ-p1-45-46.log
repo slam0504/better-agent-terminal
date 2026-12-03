@@ -1,0 +1,24 @@
+=== start 2026-12-03 18:57:35 +0800
+STAGE_TIP=ce5b21570ac969582f44d715342150009b7ae362 INTEG_HEAD=d786b0f6d6ae1a9c9e1ed4d50373af9889a8d1e5 ORIGIN_INTEG=d786b0f6d6ae1a9c9e1ed4d50373af9889a8d1e5
+PORCELAIN_LINES=0
+c4e4fbc test: 改測 scan_agents_dir 以免讀到家目錄 agents
+ce5b215 merge: 同步 feat/agents-scan-test（p2、p3）
+Updating d786b0f..ce5b215
+Fast-forward
+Squash commit -- not updating HEAD
+ src-tauri/src/commands/claude.rs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+[feat/agents-scan-test 8eac514] fix(agents-scan-test-p1): agents frontmatter 測試改測 scan_agents_dir
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+4.5 exit=0 MERGED_SHA=8eac514a74f653929092f4cc25cc5344cb009318
+OK：受測版本 8eac514a74f653929092f4cc25cc5344cb009318
+4.6-1 exit=0 VERIFY_SHA=8eac514a74f653929092f4cc25cc5344cb009318
+[feat/agents-scan-test 192db23] chore(verify): agents-scan-test-p1 整合驗證通過
+To github.com:slam0504/better-agent-terminal.git
+   d786b0f..192db23  feat/agents-scan-test -> feat/agents-scan-test
+4.6-2 exit=0
+HEAD=192db2375a0b75622ef7aa0709cda14b31368535 PORCELAIN_LINES=0
+192db23 chore(verify): agents-scan-test-p1 整合驗證通過
+8eac514 fix(agents-scan-test-p1): agents frontmatter 測試改測 scan_agents_dir
+d786b0f fix(agents-scan-test-p3): reveal_target 測試改為平台無關並隔離暫存目錄
+=== end 2026-12-03 18:58:14 +0800
