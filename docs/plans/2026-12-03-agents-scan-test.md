@@ -82,3 +82,40 @@ pnpm run check:tauri-rust && pnpm run test:tauri-rust && cargo test --manifest-p
 4. headless 全套：唯一失敗為 `commands::claude::tests::supported_agents_native_reads_frontmatter`（p1 修正範圍），1 ignored。
 5. `pnpm run check:tauri-rust` 通過；desktop 只跑 `cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib remote_server::` 並全部通過。完整 desktop 全套留待 p1、p2、shell 修正整合後重驗，避免與 s13 共用的 `bat-reveal-target-test` 暫存目錄同時執行。
 6. 各項原始輸出與受測 SHA 保存供審查，不提交進 repo。
+
+## 增補 v3：p3 shell 測試（2026-12-03）
+
+### 背景
+
+`commands::shell::tests::reveal_target_falls_back_to_the_nearest_existing_ancestor` 在 base `929c646` 的 desktop 全套失敗：最後一個情境斷言 `/definitely-not-here-bat/x.txt` 回傳 `None`，但 Unix 上 `/` 一定存在，`resolve_reveal_target` 依設計回 `Folder("/")`。
+
+s13 已有修正 G `7073993`（只改這個測試，Codex A3 審查 PASS，使用者 17:19 核定為 #13 整合候選，PR #5 未合併）。`929c646`、`13c4c10` 與 G 的 parent `ffb01fb` 的 `shell.rs` blob 相同（`4565e06`），可直接 cherry-pick。
+
+G 仍使用固定目錄 `temp_dir()/bat-reveal-target-test`，並刪除其中 `removed/` 子樹與整個目錄；不同 worktree 同時執行時可能互相干擾。A3 的 PASS 只作為 G 的既有證據，不涵蓋 p3 新增的隔離修正。
+
+### 規則（使用者 2026-12-03 核定）
+
+- 從 `13c4c10`（`agents-scan-test-base-v2`）建立階段分支，不等 PR #5 合併。
+- 先 `git cherry-pick -x 7073993`，再以獨立 commit 修正測試目錄隔離。
+- 只改這一個測試；不改 `resolve_reveal_target` 等正式函式，不新增依賴。
+- 每次執行使用唯一目錄，只清理自己建立的目錄；保留 G 的全部斷言。
+
+### 階段 p3
+
+| 欄位 | 說明 |
+|---|---|
+| 範圍 | `src-tauri/src/commands/shell.rs` 的 `mod tests` 中這一個測試 |
+| 前置階段 | p2（已 squash 合入 `13c4c10`，4.6 依使用者核定延後） |
+| 共用檔案負責者 | p3 |
+| 允許開始條件 | `agents-scan-test-base-v2`（`13c4c10`）已建立 |
+| 完成條件 | 見下方 |
+
+完成條件：
+
+1. 分支上依序為 G 的 cherry-pick 與隔離修正兩個 commit；diff 只在上述測試函式內。
+2. G 的全部斷言保留；測試目錄每次執行唯一，測試只刪除自己建立的目錄。
+3. shell 單一測試通過；以兩個測試程序同時執行同一測試（多輪）全部通過，確認隔離。
+4. `pnpm run check:tauri-rust` 通過。
+5. 完整 desktop（`pnpm run test:tauri-rust`）與 headless 全套：唯一失敗為 `commands::claude::tests::supported_agents_native_reads_frontmatter`（p1 修正範圍），ignored 不增加（1）。
+6. 各項原始輸出與受測 SHA 保存供審查，不提交進 repo。
+7. 送 Codex 審查 p3 最終 SHA，審查範圍明確包含目錄碰撞。通過後另行核定合入整合分支。
