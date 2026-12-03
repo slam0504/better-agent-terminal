@@ -1,0 +1,8 @@
+# cmd=pnpm run build:tauri-sidecar
+# start=2026-12-03 15:58:58
+
+> better-agent-terminal@0.0.1-dev build:tauri-sidecar /Users/eason/playground/external/better-agent-terminal-p1
+> node scripts/build-node-sidecar.mjs
+
+[build-node-sidecar] bundled /Users/eason/playground/external/better-agent-terminal-p1/node-sidecar/src/server.mjs -> /Users/eason/playground/external/better-agent-terminal-p1/node-sidecar/dist/server.mjs
+# exit=0 end=2026-12-03 15:58:59

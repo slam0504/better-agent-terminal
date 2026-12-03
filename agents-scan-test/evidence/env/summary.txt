@@ -1,0 +1,9 @@
+# p1 HEAD=c4e4fbcb2930e213ed581f102207a354f9a3bda0
+before status lines:        0
+step1 exit=0 | pnpm install --frozen-lockfile | tracked_changes=none untracked=0 | log sha256=666c4282f8aef97be277f599efe149c122d9faa14cab6d6014c902bb60f8cf43
+step2 exit=0 | pnpm --dir node-sidecar install --frozen-lockfile | tracked_changes=none untracked=0 | log sha256=d3862db3639400f7c1a42f2426d0ad92cc821e167795bf881f6da01e5055d4eb
+step3 exit=0 | pnpm run build:tauri-sidecar | tracked_changes=none untracked=0 | log sha256=7679b91613622c7fa21cb6aa2b413ded44e3941a74b15c1c0160471e57bcd622
+step4 exit=0 | pnpm run check:tauri-rust | tracked_changes=none untracked=0 | log sha256=7367ab0c9b81913ff8a993905e3b3fe00d1fe9c45b659269b199f453cc216fdf
+step5 exit=101 | pnpm run test:tauri-rust | tracked_changes=none untracked=0 | log sha256=0a07f44f13d61a7c180f1752d20af4afd29589bee19b20b5a224d6e35da40a01
+  -> 失敗，停止
+ENV_DONE

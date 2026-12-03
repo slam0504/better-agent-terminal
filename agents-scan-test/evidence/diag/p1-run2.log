@@ -1,0 +1,947 @@
+# sha=c4e4fbcb2930e213ed581f102207a354f9a3bda0
+# cwd=/Users/eason/playground/external/better-agent-terminal-p1
+# cmd=cargo test --manifest-path src-tauri/Cargo.toml --lib --no-default-features --features headless
+# start=2026-12-03 15:58:30
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> crates/bat-filesystem/src/lib.rs:102:10
+    |
+102 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+102 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+102 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: `bat-filesystem` (lib) generated 1 warning (run `cargo fix --lib -p bat-filesystem` to apply 1 suggestion)
+warning: function `home_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:162:4
+    |
+162 | fn home_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `claude_config_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:172:4
+    |
+172 | fn claude_config_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: `bat-accounts` (lib) generated 2 warnings
+warning: unused import: `linux_wayland`
+  --> src/lib.rs:12:28
+   |
+12 |     electron_safe_storage, linux_wayland, log_file, native_keyring, network_addresses, path_guard,
+   |                            ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `spawn`
+  --> src/async_rt.rs:19:23
+   |
+19 | pub use tokio::task::{spawn, spawn_blocking};
+   |                       ^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/codex_app_server.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/codex_auth.rs:17:5
+   |
+17 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/commands/app.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_client::RustRemoteClientState`
+  --> src/commands/app.rs:11:5
+   |
+11 | use crate::remote_client::RustRemoteClientState;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/commands/claude.rs:14:5
+   |
+14 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `active_codex_home`
+  --> src/commands/claude.rs:16:5
+   |
+16 |     active_codex_home, is_codex_agent_preset_id, should_handle_codex, CodexAppServerState,
+   |     ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::commands::profile as profile_cmd`
+  --> src/commands/claude.rs:20:5
+   |
+20 | use crate::commands::profile as profile_cmd;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_client::RustRemoteClientState`
+  --> src/commands/claude.rs:24:5
+   |
+24 | use crate::remote_client::RustRemoteClientState;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::remote_core::remote_agent_channel`
+  --> src/commands/claude.rs:25:5
+   |
+25 | use crate::remote_core::remote_agent_channel;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `json`
+  --> src/commands/github.rs:26:18
+   |
+26 | use serde_json::{json, Value};
+   |                  ^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/remote_server.rs:2:5
+  |
+2 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `app as app_cmd`
+ --> src/remote_server.rs:8:25
+  |
+8 |     agent as agent_cmd, app as app_cmd, claude as claude_cmd, fs as fs_cmd, git as git_cmd,
+  |                         ^^^^^^^^^^^^^^
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> src/remote_server.rs:251:10
+    |
+251 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+251 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+251 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: variable does not need to be mutable
+    --> src/commands/notification.rs:1151:64
+     |
+1151 | pub fn add_entry(app: &HostContext, state: &NotificationState, mut entry: NotificationEntry) {
+     |                                                                ----^^^^^
+     |                                                                |
+     |                                                                help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `login_cancel` is never read
+   --> src/codex_app_server.rs:362:5
+    |
+339 | struct CodexInner {
+    |        ---------- field in this struct
+...
+362 |     login_cancel: AtomicBool,
+    |     ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `snapshot_active_identity_on_exit` is never used
+    --> src/codex_app_server.rs:1221:8
+     |
+1221 | pub fn snapshot_active_identity_on_exit(app: &HostContext) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `run_codex_login` is never used
+    --> src/codex_app_server.rs:1519:4
+     |
+1519 | fn run_codex_login(
+     |    ^^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> src/codex_app_server.rs:3788:12
+     |
+3113 | impl CodexAppServerState {
+     | ------------------------ methods in this implementation
+...
+3788 |     pub fn init_unified_on_startup(&self, app: &HostContext) {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+3807 |     pub fn unified_status(&self, app: &HostContext) -> Value {
+     |            ^^^^^^^^^^^^^^
+...
+3821 |     pub fn unified_migrate(&self, app: &HostContext) -> Result<Value, String> {
+     |            ^^^^^^^^^^^^^^^
+...
+3859 |     pub fn account_login(
+     |            ^^^^^^^^^^^^^
+...
+4258 |     pub fn account_login_cancel(&self) -> Value {
+     |            ^^^^^^^^^^^^^^^^^^^^
+...
+4263 |     pub fn account_capture_current(
+     |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+4294 |     pub fn account_remove_unified(
+     |            ^^^^^^^^^^^^^^^^^^^^^^
+...
+5353 |     pub fn inject_context(
+     |            ^^^^^^^^^^^^^^
+
+warning: static `ACTIVE_PROFILE_RESTORE_DONE` is never used
+  --> src/commands/app.rs:55:8
+   |
+55 | static ACTIVE_PROFILE_RESTORE_DONE: OnceLock<Mutex<bool>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `PROFILE_CLOSE_PROMPTS` is never used
+  --> src/commands/app.rs:56:8
+   |
+56 | static PROFILE_CLOSE_PROMPTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `PROFILE_CLOSE_ALLOWED` is never used
+  --> src/commands/app.rs:57:8
+   |
+57 | static PROFILE_CLOSE_ALLOWED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+   |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_APP_TIMEOUT` is never used
+  --> src/commands/app.rs:58:7
+   |
+58 | const REMOTE_APP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+   |       ^^^^^^^^^^^^^^^^^^
+
+warning: function `active_profile_restore_done` is never used
+   --> src/commands/app.rs:108:4
+    |
+108 | fn active_profile_restore_done() -> &'static Mutex<bool> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `profile_close_prompts` is never used
+   --> src/commands/app.rs:112:4
+    |
+112 | fn profile_close_prompts() -> &'static Mutex<HashSet<String>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `profile_close_allowed` is never used
+   --> src/commands/app.rs:116:4
+    |
+116 | fn profile_close_allowed() -> &'static Mutex<HashSet<String>> {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `mark_profile_close_prompt_pending` is never used
+   --> src/commands/app.rs:120:4
+    |
+120 | fn mark_profile_close_prompt_pending(window_id: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clear_profile_close_prompt_pending` is never used
+   --> src/commands/app.rs:127:4
+    |
+127 | fn clear_profile_close_prompt_pending(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `allow_profile_window_close` is never used
+   --> src/commands/app.rs:131:4
+    |
+131 | fn allow_profile_window_close(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `take_profile_window_close_allowed` is never used
+   --> src/commands/app.rs:138:4
+    |
+138 | fn take_profile_window_close_allowed(window_id: &str) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `clear_profile_window_close_state` is never used
+   --> src/commands/app.rs:142:4
+    |
+142 | fn clear_profile_window_close_state(window_id: &str) {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `AUTH_LOGIN_TIMEOUT` is never used
+  --> src/commands/claude.rs:57:7
+   |
+57 | const AUTH_LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
+   |       ^^^^^^^^^^^^^^^^^^
+
+warning: function `call` is never used
+   --> src/commands/claude.rs:108:4
+    |
+108 | fn call(
+    |    ^^^^
+
+warning: function `option_field` is never used
+   --> src/commands/claude.rs:180:4
+    |
+180 | fn option_field(options: &Option<Value>, key: &str) -> Value {
+    |    ^^^^^^^^^^^^
+
+warning: function `account_error` is never used
+   --> src/commands/claude.rs:194:4
+    |
+194 | fn account_error(err: impl std::fmt::Display) -> BridgeError {
+    |    ^^^^^^^^^^^^^
+
+warning: function `open_login_url` is never used
+   --> src/commands/claude.rs:589:4
+    |
+589 | fn open_login_url(_app: &HostContext, _url: &str) -> Result<(), String> {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `log_auth_line` is never used
+   --> src/commands/claude.rs:597:4
+    |
+597 | fn log_auth_line(app: &HostContext, message: &str) {
+    |    ^^^^^^^^^^^^^
+
+warning: function `auth_logout_native` is never used
+   --> src/commands/claude.rs:783:15
+    |
+783 | pub(crate) fn auth_logout_native(app: &HostContext) -> Value {
+    |               ^^^^^^^^^^^^^^^^^^
+
+warning: function `login_success` is never used
+    --> src/commands/claude.rs:2563:4
+     |
+2563 | fn login_success(value: &Value) -> bool {
+     |    ^^^^^^^^^^^^^
+
+warning: function `emit_codex_route_metric` is never used
+    --> src/commands/claude.rs:2604:4
+     |
+2604 | fn emit_codex_route_metric(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `is_codex_worktree_options` is never used
+    --> src/commands/claude.rs:2626:4
+     |
+2626 | fn is_codex_worktree_options(options: &Option<Value>) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `prepare_codex_worktree_options` is never used
+    --> src/commands/claude.rs:2682:10
+     |
+2682 | async fn prepare_codex_worktree_options(
+     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+    --> src/commands/claude.rs:2800:14
+     |
+2760 | impl ClaudeRuntimeRouter {
+     | ------------------------ methods in this implementation
+...
+2800 |     async fn start_session(
+     |              ^^^^^^^^^^^^^
+...
+2904 |     async fn stop_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+2917 |     async fn abort_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+2946 |     async fn interrupt_turn(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^
+...
+2972 |     async fn stop_task(&self, session_id: String, task_id: String) -> Result<bool, BridgeError> {
+     |              ^^^^^^^^^
+...
+2999 |     async fn reload_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^
+...
+3010 |     async fn reset_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+3032 |     async fn resume_session(
+     |              ^^^^^^^^^^^^^^
+...
+3162 |     async fn client_resume(
+     |              ^^^^^^^^^^^^^
+...
+3194 |     fn routes_to_codex(&self, session_id: &str, agent_preset: Option<&str>) -> bool {
+     |        ^^^^^^^^^^^^^^^
+...
+3198 |     fn supported_models(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^
+...
+3205 |     fn supported_efforts(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^
+...
+3212 |     fn supported_codex_sandbox_modes(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3219 |     fn supported_codex_approval_policies(&self, session_id: &str, agent_preset: Option<&str>) -> Value {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3226 |     async fn supported_commands(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^^^
+...
+3244 |     async fn supported_agents(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^
+...
+3262 |     async fn account_info(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+3276 |     async fn session_state(
+     |              ^^^^^^^^^^^^^
+...
+3310 |     async fn session_meta(
+     |              ^^^^^^^^^^^^
+...
+3334 |     async fn context_usage(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^
+...
+3355 |     async fn set_auto_continue(
+     |              ^^^^^^^^^^^^^^^^^
+...
+3376 |     async fn get_auto_continue(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^^^^^^
+...
+3393 |     async fn set_permission_mode(
+     |              ^^^^^^^^^^^^^^^^^^^
+...
+3414 |     async fn set_codex_sandbox_mode(
+     |              ^^^^^^^^^^^^^^^^^^^^^^
+...
+3440 |     async fn set_codex_approval_policy(
+     |              ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3466 |     async fn fork_session(&self, session_id: String) -> Result<Value, BridgeError> {
+     |              ^^^^^^^^^^^^
+...
+3478 |     async fn fetch_subagent_messages(
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+...
+3494 |     async fn rewind_to_prompt(
+     |              ^^^^^^^^^^^^^^^^
+...
+3510 |     async fn resolve_permission(
+     |              ^^^^^^^^^^^^^^^^^^
+...
+3535 |     async fn resolve_ask_user(
+     |              ^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_FS_TIMEOUT` is never used
+  --> src/commands/fs.rs:19:7
+   |
+19 | const REMOTE_FS_TIMEOUT: Duration = Duration::from_secs(15);
+   |       ^^^^^^^^^^^^^^^^^
+
+warning: function `from_remote_value` is never used
+  --> src/commands/fs.rs:67:4
+   |
+67 | fn from_remote_value<T>(value: Value) -> Result<T, String>
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: function `stream_local_file_to_host` is never used
+   --> src/commands/fs.rs:354:4
+    |
+354 | fn stream_local_file_to_host(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `stream_host_file_to_local` is never used
+   --> src/commands/fs.rs:551:4
+    |
+551 | fn stream_host_file_to_local(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `REMOTE_GITHUB_TIMEOUT` is never used
+  --> src/commands/github.rs:32:7
+   |
+32 | const REMOTE_GITHUB_TIMEOUT: Duration = Duration::from_secs(30);
+   |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `from_remote_value` is never used
+  --> src/commands/github.rs:75:4
+   |
+75 | fn from_remote_value<T>(value: Value) -> Result<T, String>
+   |    ^^^^^^^^^^^^^^^^^
+
+warning: function `extension_for_mime` is never used
+  --> src/commands/image.rs:45:4
+   |
+45 | fn extension_for_mime(mime: &str) -> &'static str {
+   |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `register_agent_session_from_options` is never used
+   --> src/commands/notification.rs:459:8
+    |
+459 | pub fn register_agent_session_from_options(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `unregister_agent_session` is never used
+   --> src/commands/notification.rs:730:8
+    |
+730 | pub fn unregister_agent_session(app: &HostContext, session_id: &str) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `get_agent_session_cwd` is never used
+   --> src/commands/notification.rs:738:8
+    |
+738 | pub fn get_agent_session_cwd(app: &HostContext, session_id: &str) -> Option<String> {
+    |        ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_agent_session_auto_continue` is never used
+   --> src/commands/notification.rs:942:8
+    |
+942 | pub fn set_agent_session_auto_continue(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `get_agent_session_auto_continue` is never used
+   --> src/commands/notification.rs:968:8
+    |
+968 | pub fn get_agent_session_auto_continue(app: &HostContext, session_id: &str) -> Option<Value> {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_permission_mode` is never used
+   --> src/commands/notification.rs:980:8
+    |
+980 | pub fn update_agent_session_permission_mode(app: &HostContext, session_id: &str, mode: &str) {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_model` is never used
+   --> src/commands/notification.rs:989:8
+    |
+989 | pub fn update_agent_session_model(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_effort` is never used
+    --> src/commands/notification.rs:1006:8
+     |
+1006 | pub fn update_agent_session_effort(app: &HostContext, session_id: &str, effort: &str) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_agent_session_resting` is never used
+    --> src/commands/notification.rs:1010:8
+     |
+1010 | pub fn set_agent_session_resting(app: &HostContext, session_id: &str, resting: bool) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `update_agent_session_meta_field` is never used
+    --> src/commands/notification.rs:1020:4
+     |
+1020 | fn update_agent_session_meta_field(app: &HostContext, session_id: &str, key: &str, value: Value) {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `resize_pty_session_from_desktop` is never used
+   --> src/commands/pty.rs:406:15
+    |
+406 | pub(crate) fn resize_pty_session_from_desktop(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `kill_pty_session_with_exit` is never used
+   --> src/commands/pty.rs:455:15
+    |
+455 | pub(crate) fn kill_pty_session_with_exit(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `started_at` is never read
+  --> src/commands/remote_tunnel.rs:36:5
+   |
+30 | struct Tunnel {
+   |        ------ field in this struct
+...
+36 |     started_at: Instant,
+   |     ^^^^^^^^^^
+
+warning: function `stop_tunnels_for_key` is never used
+   --> src/commands/remote_tunnel.rs:452:8
+    |
+452 | pub fn stop_tunnels_for_key(app: &HostContext, state: &RemoteTunnelState, key: &str) -> bool {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `stop_all_tunnels` is never used
+   --> src/commands/remote_tunnel.rs:463:8
+    |
+463 | pub fn stop_all_tunnels(app: &HostContext, state: &RemoteTunnelState) {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `ensure_worktree_for_session_native` is never used
+  --> src/commands/worktree.rs:31:8
+   |
+31 | pub fn ensure_worktree_for_session_native(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `0` is never read
+  --> src/event_hub.rs:29:9
+   |
+29 |     One(&'a str),
+   |     --- ^^^^^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+29 -     One(&'a str),
+29 +     One(()),
+   |
+
+warning: field `0` is never read
+  --> src/event_hub.rs:30:10
+   |
+30 |     Many(&'a [String]),
+   |     ---- ^^^^^^^^^^^^
+   |     |
+   |     field in this variant
+   |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+30 -     Many(&'a [String]),
+30 +     Many(()),
+   |
+
+warning: methods `test_connection` and `list_profiles` are never used
+   --> src/remote_client.rs:758:12
+    |
+220 | impl RustRemoteClientState {
+    | -------------------------- methods in this implementation
+...
+758 |     pub fn test_connection(
+    |            ^^^^^^^^^^^^^^^
+...
+779 |     pub fn list_profiles(
+    |            ^^^^^^^^^^^^^
+
+warning: function `invoke_socket` is never used
+    --> src/remote_client.rs:1516:4
+     |
+1516 | fn invoke_socket(
+     |    ^^^^^^^^^^^^^
+
+warning: struct `RemoteConnectionInfo` is never constructed
+   --> src/remote_server.rs:200:12
+    |
+200 | pub struct RemoteConnectionInfo {
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `connection_info` and `rotate_token` are never used
+   --> src/remote_server.rs:524:12
+    |
+297 | impl RustRemoteServerState {
+    | -------------------------- methods in this implementation
+...
+524 |     pub fn connection_info(&self) -> Option<RemoteConnectionInfo> {
+    |            ^^^^^^^^^^^^^^^
+...
+540 |     pub fn rotate_token(&self, app: &HostContext) -> Result<Value, String> {
+    |            ^^^^^^^^^^^^
+
+warning: `better-agent-terminal` (lib test) generated 73 warnings (run `cargo fix --lib -p better-agent-terminal --tests` to apply 16 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-24ccc73337a851f4)
+
+running 289 tests
+test claude_usage::tests::codex_schema_drift_degrades_to_none ... ok
+test app_data::tests::selects_tauri_default_when_electron_user_data_dir_is_missing ... ok
+test claude_usage::tests::explicit_unknown_codex_window_clears_named_windows ... ok
+test claude_usage::tests::codex_read_prefers_general_bucket_from_limit_map ... ok
+test claude_usage::tests::classifies_codex_weekly_only_primary_by_duration ... ok
+test claude_usage::tests::classifies_codex_windows_independently_of_slot_and_case ... ok
+test claude_usage::tests::normalizes_codex_updated_notification_and_bare_snapshot ... ok
+test claude_usage::tests::normalizes_live_endpoint_shape ... ok
+test claude_usage::tests::normalizes_codex_read_response ... ok
+test claude_usage::tests::schema_drift_degrades_to_none ... ok
+test app_data::tests::selects_existing_electron_user_data_dir ... ok
+test claude_usage::tests::sparse_codex_updates_preserve_unmentioned_windows ... ok
+test claude_usage::tests::tolerates_partial_windows ... ok
+test claude_usage::tests::reserve_updates_do_not_overwrite_codex_weekly_quota ... ok
+test codex_app_server::tests::app_server_sandbox_uses_protocol_values ... ok
+test codex_app_server::tests::bounded_command_output_keeps_small_output_verbatim ... ok
+test codex_app_server::tests::bounded_command_output_single_huge_delta_keeps_only_the_end ... ok
+test codex_app_server::tests::codex_completed_reasoning_becomes_a_timeline_message ... ok
+test codex_app_server::tests::codex_completed_reasoning_falls_back_to_streamed_summary ... ok
+test codex_app_server::tests::bounded_command_output_from_text_bounds_completed_results ... ok
+test codex_app_server::tests::bounded_command_output_never_splits_a_multibyte_char ... ok
+test codex_app_server::tests::codex_effort_normalization_preserves_all_supported_tiers ... ok
+test codex_app_server::tests::codex_completed_web_search_result_normalizes_status_and_input ... ok
+test codex_app_server::tests::codex_context_usage_uses_app_server_usage_shape ... ok
+test codex_app_server::tests::codex_augmented_path_prepends_runtime_tools ... ok
+test codex_app_server::tests::codex_fast_tier_requires_per_turn_opt_in_and_threads_start_standard ... ok
+test codex_app_server::tests::codex_history_loader_keeps_matching_text_across_turn_contexts ... ok
+test codex_app_server::tests::codex_fast_change_during_turn_preserves_the_active_request ... ok
+test codex_app_server::tests::codex_history_loader_filters_injected_context_per_content_block ... ok
+test codex_app_server::tests::codex_history_loader_normalizes_web_search_end_input ... ok
+test codex_app_server::tests::codex_history_loader_keeps_older_patch_without_changes ... ok
+test codex_app_server::tests::auth_mismatch_recycles_connection_without_holding_the_lock ... ok
+test codex_app_server::tests::binary_change_recycles_connection_without_holding_the_lock ... ok
+test codex_app_server::tests::codex_history_loader_pairs_user_prompt_with_image_attachment_labels ... ok
+test codex_app_server::tests::codex_history_loader_reads_user_and_assistant_messages ... ok
+test codex_app_server::tests::codex_history_loader_preserves_reasoning_around_tools ... ok
+test codex_app_server::tests::codex_history_loader_restores_context_transfer_and_response_messages ... ok
+test codex_app_server::tests::codex_history_timestamp_parser_handles_fractional_and_offsets ... ok
+test codex_app_server::tests::codex_history_loader_pairs_formats_without_losing_repeated_messages ... ok
+test codex_app_server::tests::codex_history_loader_recovers_generated_image ... ok
+test codex_app_server::tests::codex_history_loader_reads_tool_calls ... ok
+test codex_app_server::tests::codex_history_loader_restores_response_only_conversation_in_order ... ok
+test codex_app_server::tests::codex_image_generation_result_reads_live_and_replay_spellings ... ok
+test codex_app_server::tests::codex_image_view_result_reads_the_viewed_path ... ok
+test codex_app_server::tests::codex_interrupt_error_detects_no_active_turn ... ok
+test codex_app_server::tests::codex_interrupt_error_extracts_found_active_turn ... ok
+test codex_app_server::tests::codex_item_id_falls_back_to_call_id ... ok
+test codex_app_server::tests::codex_image_view_completion_emits_a_renderable_image_result ... ok
+test codex_app_server::tests::codex_metadata_includes_context_window ... ok
+test codex_app_server::tests::codex_model_selection_splits_context_window_preset ... ok
+test codex_app_server::tests::codex_only_replaces_an_unpersisted_thread_when_no_rollout_exists ... ok
+test codex_app_server::tests::codex_home_write_probe_rejects_a_file_path ... ok
+test codex_app_server::tests::codex_home_write_probe_accepts_a_writable_directory ... ok
+test codex_app_server::tests::codex_reasoning_text_prefers_summary ... ok
+test codex_app_server::tests::codex_reasoning_text_reads_thread_item_content_fallback ... ok
+test codex_app_server::tests::codex_runtime_status_clear_reports_only_when_status_was_set ... ok
+test codex_app_server::tests::codex_terminal_output_sanitizer_removes_control_codes ... ok
+test codex_app_server::tests::codex_thread_not_found_detector_matches_protocol_errors ... ok
+test codex_app_server::tests::codex_session_state_reports_the_approval_it_is_blocked_on ... ok
+test codex_app_server::tests::codex_thread_resume_params_preserve_runtime_options ... ok
+test codex_app_server::tests::codex_thread_params_translate_context_window_preset_to_config_override ... ok
+test codex_app_server::tests::codex_turn_input_uses_protocol_url_field_for_remote_images ... ok
+test codex_app_server::tests::codex_turn_start_params_request_reasoning_summary ... ok
+test codex_app_server::tests::codex_turn_start_sandbox_policy_uses_tagged_protocol_values ... ok
+test codex_app_server::tests::codex_web_search_input_falls_back_to_query_list ... ok
+test codex_app_server::tests::codex_web_search_input_reads_nested_action_query ... ok
+test codex_app_server::tests::codex_worktree_preset_routes_to_rust_runtime ... ok
+test codex_app_server::tests::codex_web_search_input_reads_open_page_url ... ok
+test codex_app_server::tests::codex_worktree_uses_worktree_path_as_effective_cwd ... ok
+test codex_app_server::tests::context_transfer_item_is_marked_assistant_history ... ok
+test codex_app_server::tests::device_code_pattern_is_strict ... ok
+test codex_app_server::tests::codex_turn_input_converts_data_url_images_to_local_image_items ... ok
+test codex_app_server::tests::device_login_parser_reads_structured_app_server_response ... ok
+test codex_app_server::tests::device_login_errors_redact_urls_and_codes ... ok
+test codex_app_server::tests::file_change_approval_reuses_started_item_changes ... ok
+test codex_app_server::tests::idle_connection_reaper_never_interrupts_live_work ... ok
+test codex_app_server::tests::file_change_input_normalizes_app_server_changes ... ok
+test codex_app_server::tests::codex_path_dir_detects_packaged_runtime_tools ... ok
+test codex_app_server::tests::local_turn_state_distinguishes_pending_started_and_finished_turns ... ok
+test codex_app_server::tests::quiet_codex_notifications_skip_the_unhandled_log ... ok
+test codex_app_server::tests::late_attachment_reads_phone_permission_changes_without_changing_identity ... ok
+test codex_app_server::tests::missing_connection_reports_missing ... ok
+test codex_app_server::tests::codex_path_dir_detects_package_layout_runtime_tools ... ok
+test codex_app_server::tests::reasoning_part_separator_only_between_parts ... ok
+test codex_app_server::tests::late_client_attach_and_repeated_start_keep_phone_thread_and_running_turn ... ok
+test codex_app_server::tests::retryable_error_preserves_the_active_turn ... ok
+test codex_app_server::tests::session_reload_interrupts_tools_and_preserves_partial_transcript_and_settings ... ok
+test codex_app_server::tests::session_reload_never_replaces_a_failed_persisted_conversation ... ok
+test codex_app_server::tests::session_reload_preserves_identity_and_initializes_without_inference ... ok
+test codex_app_server::tests::codex_session_log_prefers_session_meta_over_path_match ... ok
+test codex_app_server::tests::replaced_turn_completion_cannot_delete_new_image ... ok
+test codex_app_server::tests::stale_turn_warning_is_aggregated_per_turn ... ok
+test codex_app_server::tests::turn_start_response_only_applies_to_the_matching_live_local_turn ... ok
+test codex_app_server::tests::supported_models_returns_codex_models_not_claude_models ... ok
+test codex_auth::tests::env_key_counts_as_configured ... ok
+test commands::agent::tests::preset_list_matches_supported_runtime_ids ... ok
+test codex_app_server::tests::codex_path_dir_detects_vendor_runtime_tools ... ok
+test commands::agent::tests::claude_cli_agent_preset_metadata_present_in_debug ... ok
+test commands::agent::tests::preset_metadata_contains_names_for_supported_ids ... ok
+test commands::agent::tests::supported_session_types_hide_debug_only_presets_without_debug ... ok
+test commands::app::tests::active_profiles_restore_skips_current_and_duplicates ... ok
+test commands::app::tests::active_profiles_restore_skips_remote_profiles_without_connection_info ... ok
+test commands::app::tests::badge_count_value_clears_non_positive_counts ... ok
+test commands::app::tests::dock_badge_adds_unread_completions_to_pending_actions ... ok
+test commands::app::tests::next_window_label_wraps_and_defaults_to_first_label ... ok
+test commands::app::tests::open_new_instance_serializes_camel_case ... ok
+test commands::app::tests::parse_launch_profile_supports_equals_and_split_args ... ok
+test commands::app::tests::parse_profile_window_close_action_accepts_expected_values ... ok
+test codex_auth::tests::legacy_file_key_counts_as_configured ... ok
+test commands::app::tests::profile_window_close_request_serializes_camel_case ... ok
+test commands::app::tests::tauri_log_line_has_tauri_prefix ... ok
+test commands::claude::tests::account_info_from_auth_status_keeps_public_metadata ... ok
+test codex_auth::tests::codex_oauth_token_counts_as_configured ... ok
+test commands::claude::tests::archive_helpers_reject_invalid_input_without_side_effects ... ok
+test codex_app_server::tests::stale_binary_is_reused_while_a_turn_is_in_flight ... ok
+test commands::claude::tests::auth_status_parser_returns_null_on_invalid_json ... ok
+test commands::claude::tests::claude_cli_hook_command_handles_verbatim_windows_node_path ... ok
+test commands::claude::tests::claude_builtin_models_include_sources_and_current_defaults ... ok
+test commands::claude::tests::claude_cli_hook_command_uses_bash_mounts_for_windows_node ... ok
+test commands::app::tests::diagnostic_file_redacts_connection_credentials ... ok
+test commands::claude::tests::claude_cli_managed_path_matches_runtime_setup_layout ... ok
+test commands::claude::tests::claude_cli_path_search_honors_windows_pathext ... ok
+test commands::claude::tests::claude_cli_session_selection_prefers_latest_terminal_event ... ok
+test commands::claude::tests::is_trusted_claude_login_url_rejects_untrusted_hosts ... ok
+test commands::claude::tests::claude_cli_session_selection_uses_state_then_workspace_then_new ... ok
+test codex_app_server::tests::bounded_command_output_keeps_head_and_latest_tail ... ok
+test commands::claude::tests::claude_cli_resolves_bundled_sdk_binary_in_base ... ok
+test commands::claude::tests::enable_all_project_mcp_preserves_existing_settings ... ok
+test commands::claude::tests::archive_helpers_tail_page_and_clear_messages ... ok
+test commands::claude::tests::list_claude_sessions_reads_project_jsonl_previews ... ok
+test commands::claude::tests::normalize_session_hint_text_skips_the_compaction_summary ... ok
+test commands::claude::tests::notification_context_usage_matches_sidecar_cached_shape ... ok
+test commands::claude::tests::notification_context_usage_returns_none_without_tokens ... ok
+test commands::claude::tests::notification_session_meta_matches_sidecar_shape_defaults ... ok
+test commands::claude::tests::notification_session_meta_prefers_latest_status_meta ... ok
+test commands::claude::tests::notification_session_state_matches_sidecar_shape_with_cached_flags ... ok
+test codex_app_server::tests::auth_mismatch_is_ignored_outside_unified_mode ... ok
+test commands::claude::tests::mcp_status_detects_project_approval_sources ... ok
+test commands::claude::tests::list_codex_sessions_reads_nested_session_meta_and_preview ... ok
+test commands::claude::tests::rate_limit_resume_requires_a_live_idle_session_without_pending_input ... ok
+test codex_app_server::tests::matching_binary_and_auth_reuse_the_connection ... ok
+test commands::claude::tests::session_hint_text_drops_harness_task_notifications ... ok
+test commands::claude::tests::scan_commands_dir_reads_markdown_commands ... ok
+test commands::claude::tests::supported_commands_native_reads_project_commands ... ignored, environment-sensitive: supported_commands_native also includes global ~/.claude/commands
+test commands::claude::tests::shell_quote_preserves_windows_paths_and_quotes ... ok
+test commands::claude::tests::uuid_generation_produces_v4_shape ... ok
+test codex_app_server::tests::session_reload_terminates_target_process_and_rejects_stale_runtime_events ... ok
+test commands::claude::tests::validate_local_session_cwd_passes_for_existing_directory ... ok
+test commands::claude::tests::scan_agents_dir_reads_frontmatter ... ok
+test commands::claude::tests::validate_local_session_cwd_passes_when_cwd_missing_or_empty ... ok
+test commands::claude::tests::windows_verbatim_paths_are_normalized_for_bash ... ok
+test commands::claude::tests::worktree_git_root_resolves_bat_worktree_parent ... ok
+test commands::claude::tests::worktree_status_returns_none_without_registered_worktree ... ok
+test commands::github::tests::cli_status_serializes_camel_case ... ok
+test commands::github::tests::json_or_error_parses_valid_json ... ok
+test commands::claude::tests::native_archive_serializes_replays_and_invalidates_external_writes ... ok
+test commands::github::tests::json_or_error_wraps_command_error ... ok
+test commands::claude::tests::scan_skills_dir_reads_skill_frontmatter ... ok
+test commands::github::tests::json_or_error_wraps_invalid_json ... ok
+test commands::image::tests::data_url_decoder_accepts_image_base64_and_strips_newlines ... ok
+test commands::image::tests::data_url_decoder_rejects_non_image_or_malformed_payloads ... ok
+test commands::github::tests::run_gh_rejects_missing_cwd ... ok
+test commands::image::tests::mime_lookup_handles_common_extensions ... ok
+test commands::image::tests::save_data_url_default_name_matches_electron_sanitization ... ok
+test commands::notification::tests::add_dedupes_by_workspace_key ... ok
+test commands::notification::tests::add_keeps_sibling_workspaces_sharing_a_cwd ... ok
+test commands::notification::tests::agent_activity_does_not_count_session_creation_or_user_input_as_output ... ok
+test commands::claude::tests::scan_skills_native_project_commands_take_precedence ... ok
+test commands::notification::tests::agent_activity_never_overrides_current_runtime_with_old_events ... ok
+test commands::image::tests::small_png_round_trips_to_data_url ... ok
+test commands::notification::tests::agent_kind_maps_codex_and_claude_presets ... ok
+test commands::notification::tests::agent_activity_tracks_output_not_polls_or_status_and_replays_original_time ... ok
+test commands::notification::tests::agent_session_owner_blocks_cross_window_and_cross_profile_collisions ... ok
+test commands::notification::tests::apply_worktree_payload_sets_and_clears_session_worktree ... ok
+test commands::notification::tests::clear_returns_false_when_already_empty ... ok
+test commands::notification::tests::completion_toast_body_preserves_unicode_and_bounds_long_results ... ok
+test commands::notification::tests::completion_toast_uses_settings_and_focus_at_completion ... ok
+test commands::notification::tests::default_auto_continue_matches_electron_shape ... ok
+test commands::notification::tests::dock_badge_counts_unread_agent_entries_only ... ok
+test commands::notification::tests::effective_notification_cwd_prefers_worktree_path ... ok
+test commands::notification::tests::entry_dedup_key_prefers_workspace_id ... ok
+test commands::notification::tests::entry_serializes_camel_case ... ok
+test commands::notification::tests::entry_serializes_workspace_id_when_present ... ok
+test commands::notification::tests::focus_latest_unread_skips_read_and_windowless ... ok
+test commands::notification::tests::fresh_state_is_empty ... ok
+test commands::notification::tests::mark_all_read_returns_true_only_when_anything_changed ... ok
+test commands::notification::tests::mark_read_only_returns_true_when_changed ... ok
+test commands::notification::tests::mark_window_read_only_marks_current_window ... ok
+test commands::notification::tests::add_caps_at_max_entries ... ok
+test commands::notification::tests::normalize_workspace_key_matches_electron ... ok
+test commands::notification::tests::native_notification_marker_is_additive_and_survives_broadcast ... ok
+test commands::notification::tests::remote_client_entries_dedup_per_label_not_cwd ... ok
+test commands::notification::tests::string_option_trims_empty_values ... ok
+test commands::notification::tests::workspace_name_uses_last_path_component ... ok
+test commands::remote_tunnel::tests::closing_desktop_window_keeps_mobile_owned_tunnel_alive ... ok
+test commands::remote_tunnel::tests::closing_one_phone_never_releases_other_phone_or_desktop_owners ... ok
+test commands::remote_tunnel::tests::forward_args_bind_loopback_only_and_never_prompt ... ok
+test commands::remote_tunnel::tests::ssh_target_drops_leading_ssh_word ... ok
+test commands::remote_tunnel::tests::tunnel_key_prefers_profile_id ... ok
+test commands::runtime::tests::runtime_key_matches_setup_layout_on_supported_platforms ... ok
+test commands::runtime::tests::runtime_item_status_serializes_catalog_pin_fields ... ok
+test commands::runtime::tests::runtime_manifest_clear_is_scoped_or_global ... ok
+test commands::remote_tunnel::tests::free_port_is_not_listening_after_release ... ok
+test commands::runtime::tests::runtime_manifest_merge_preserves_other_tools ... ok
+test commands::runtime::tests::sha512_sri_accepts_catalog_integrity ... ok
+test connection_diagnostics::tests::default_banner_hides_raw_and_encoded_token_for_terminal_and_journal ... ok
+test connection_diagnostics::tests::full_link_requires_both_explicit_opt_in_and_terminal_stdout ... ok
+test headless_tests::encode_query_component_percent_encodes_fingerprint_colons ... ok
+test headless_tests::parse_headless_args_accepts_stable_flags ... ok
+test connection_diagnostics::tests::redacts_urls_and_credential_fields_in_errors_without_losing_context ... ok
+test headless_tests::parse_headless_args_defaults_data_dir_to_history_path ... ok
+test headless_tests::parse_headless_args_keeps_last_token_source_compatibility ... ok
+test headless_tests::parse_headless_args_rejects_invalid_bind ... ok
+test panic_log::tests::extracts_common_panic_payloads ... ok
+test host_context::tests::app_version_matches_tauri_config ... ok
+test panic_log::tests::panic_log_fields_stay_on_one_line ... ok
+test profile_context::tests::context_ids_are_connection_owned ... ok
+test profile_context::tests::direct_profile_does_not_require_a_tunnel_manager ... ok
+test profile_context::tests::downstream_catalog_never_replaces_entry_catalog ... ok
+test profile_context::tests::downstream_profile_updates_refresh_the_view_without_replacing_the_catalog ... ok
+test profile_context::tests::failed_tunnel_never_falls_back_to_entry_host_loopback ... ok
+test profile_context::tests::only_subscribed_resources_are_delivered ... ok
+test profile_context::tests::replay_frames_are_opt_in_and_isolated_from_legacy_clients ... ok
+test profile_context::tests::ssh_profile_dials_forwarded_port_not_remote_loopback ... ok
+test profile_context::tests::workspace_events_are_filtered_and_alias_is_restored ... ok
+test profile_context::tests::ssh_edits_invalidate_context_and_mobile_cache_identity ... ok
+test rate_limit_resume::tests::rate_limit_resume_claude_error_reply_can_end_as_success ... ok
+test rate_limit_resume::tests::rate_limit_resume_codex_uses_exhausted_usage_windows ... ok
+test rate_limit_resume::tests::rate_limit_resume_deduplicates_and_replaces_waits ... ok
+test rate_limit_resume::tests::rate_limit_resume_ignores_non_blocking_weekly_event ... ok
+test rate_limit_resume::tests::rate_limit_resume_late_recovery_cancels_an_existing_timer ... ok
+test rate_limit_resume::tests::rate_limit_resume_missing_reset_never_guesses_five_hours ... ok
+test rate_limit_resume::tests::rate_limit_resume_recovered_turn_does_not_resume_again ... ok
+test commands::image::tests::images_above_size_cap_are_refused ... ok
+test rate_limit_resume::tests::rate_limit_resume_waits_for_end_and_reported_reset ... ok
+test rate_limit_resume::tests::rate_limit_resume_stop_manual_message_and_disable_cancel_waits ... ok
+test rate_limit_resume::tests::rate_limit_resume_warnings_and_generic_errors_do_not_trigger ... ok
+test commands::notification::tests::phone_first_owner_allows_late_desktop_attachment_and_preserves_live_meta ... ok
+test headless_tests::parse_headless_args_reads_token_file_without_legacy_warning ... ok
+test remote_client::tests::connection_key_is_stable_and_token_safe ... ok
+test remote_client::tests::dialling_a_different_host_is_allowed ... ok
+test remote_client::tests::dialling_this_hosts_own_server_is_refused ... ok
+test remote_client::tests::concurrent_dials_start_only_one_pooled_event_loop ... ok
+test remote_client::tests::host_management_channels_bypass_profile_contexts ... ok
+test remote_client::tests::invoke_without_binding_fails_closed ... ok
+test remote_client::tests::normalizes_fingerprint_like_node_client ... ok
+test remote_client::tests::last_referrer_release_tears_down_shared_connection ... ok
+test rate_limit_resume::tests::rate_limit_resume_headless_sidecar_events_reach_host_once ... ok
+test remote_client::tests::redial_replaces_a_dead_connection_but_reuses_a_live_one ... ok
+test remote_client::tests::resource_events_follow_the_window_that_invoked_them ... ok
+test remote_client::tests::chained_profiles_ride_a_host_profile_context ... ok
+test remote_client::tests::resume_timeout_expires_only_its_pending_request ... ok
+test remote_client::tests::tags_remote_profile_changed_payloads ... ok
+test remote_client::tests::tags_remote_workspace_reload_payloads ... ok
+test remote_client::tests::tcp_connect_with_timeout_rejects_expired_deadline ... ok
+test remote_client::tests::validates_remote_connection_fields ... ok
+test rate_limit_resume::tests::rate_limit_resume_policy_is_strictly_opt_in ... ok
+test remote_client::tests::tcp_connect_with_timeout_reaches_available_listener ... ok
+test remote_server::tests::a_full_outbound_queue_revokes_the_slow_client ... ok
+test remote_server::tests::a_host_with_no_server_running_claims_no_identity ... ok
+test remote_server::tests::advertises_structured_remote_auth_capabilities ... ok
+test remote_server::tests::a_profile_changed_frame_leaves_the_host_without_credentials ... ok
+test remote_server::tests::channel_to_sidecar_method_matches_js_bridge ... ok
+test remote_server::tests::claude_remote_login_claim_blocks_competing_auth_mutations ... ok
+test remote_server::tests::client_already_recorded_matches_live_and_recent ... ok
+test remote_server::tests::loads_persisted_token_from_node_compatible_plaintext_envelope ... ok
+test remote_server::tests::ensure_certificate_reuses_node_compatible_plaintext_envelope ... ok
+test remote_server::tests::remote_event_buffer_keys_tool_results_by_session_and_tool_id ... ok
+test remote_server::tests::remote_event_buffer_merges_stream_text_and_thinking ... ok
+test remote_server::tests::migrates_legacy_plaintext_server_token ... ok
+test remote_server::tests::resource_slots_enforce_the_limit_and_release_on_drop ... ok
+test remote_server::tests::websocket_accept_key_parses_node_ws_upgrade_request ... ok
+test remote_server::tests::websocket_accept_key_rejects_invalid_key ... ok
+test remote_server::tests::websocket_accept_key_rejects_plain_http_request ... ok
+test remote_server::tests::token_and_fingerprint_shapes_match_remote_contract ... ok
+test remote_tool_preview::tests::history_and_tool_use_preserve_small_values_and_utf8 ... ok
+test remote_tool_preview::tests::large_snapshot_retains_every_row_and_source ... ok
+test remote_tool_preview::tests::mobile_or_explicit_opt_in_only ... ok
+test remote_tool_preview::tests::live_and_replayed_results_are_bounded_with_legacy_args ... ok
+test remote_tool_preview::tests::ordinary_chat_file_reads_and_approvals_are_not_truncated ... ok
+test remote_tool_preview::tests::total_detail_budget_handles_many_large_fields ... ok
+test commands::claude::tests::archive_prompt_metadata_does_not_return_message_bodies ... ok
+test commands::claude::tests::validate_local_session_cwd_rejects_non_existent_directory ... ok
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... FAILED
+test commands::claude::tests::native_archive_dedupes_ids_evicted_from_its_cache ... ok
+test remote_server::profile_context_integration_tests::concurrent_remote_connects_deliver_pty_output_once_and_close_when_dropped ... ok
+test remote_server::profile_context_integration_tests::profile_context_routes_local_and_remote_workspaces_and_runtime_events ... ok
+test commands::claude::tests::native_archive_pages_stay_bounded_without_skipping_rows ... ok
+test remote_server::profile_context_integration_tests::unauthenticated_websockets_expire_and_release_slots_despite_pings ... ok
+
+failures:
+
+---- remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth stdout ----
+
+thread 'remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth' (14219789) panicked at src/remote_server.rs:4172:9:
+assertion `left == right` failed
+  left: WouldBlock
+ right: TimedOut
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth
+
+test result: FAILED. 287 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.47s
+
+error: test failed, to rerun pass `--lib`
+# exit=101 end=2026-12-03 15:58:40

@@ -1,0 +1,10 @@
+# cmd=pnpm --dir node-sidecar install --frozen-lockfile
+# start=2026-12-03 15:58:57
+Lockfile is up to date, resolution step is skipped
+Packages: +101
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 0, reused 1, downloaded 0, added 0
+Progress: resolved 0, reused 101, downloaded 0, added 101, done
+
+Done in 908ms using pnpm v10.33.2
+# exit=0 end=2026-12-03 15:58:58

@@ -1,0 +1,131 @@
+# cmd=pnpm run check:tauri-rust
+# start=2026-12-03 15:58:59
+
+> better-agent-terminal@0.0.1-dev check:tauri-rust /Users/eason/playground/external/better-agent-terminal-p1
+> cd src-tauri && cargo check --workspace --quiet
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> crates/bat-filesystem/src/lib.rs:102:10
+    |
+102 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+102 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+102 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: function `home_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:162:4
+    |
+162 | fn home_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `claude_config_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:172:4
+    |
+172 | fn claude_config_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: unused import: `linux_wayland`
+  --> src/lib.rs:12:28
+   |
+12 |     electron_safe_storage, linux_wayland, log_file, native_keyring, network_addresses, path_guard,
+   |                            ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `crate::app_data`
+ --> src/codex_app_server.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/codex_auth.rs:17:5
+   |
+17 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/commands/app.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/commands/claude.rs:14:5
+   |
+14 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused imports: `app_handle_emit_sink` and `resolve_spawn_config`
+ --> src/commands/claude_channel.rs:3:22
+  |
+3 | use crate::sidecar::{app_handle_emit_sink, resolve_spawn_config, BridgeError, SidecarState};
+  |                      ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `app_handle_emit_sink` and `resolve_spawn_config`
+ --> src/commands/claude_cli.rs:3:22
+  |
+3 | use crate::sidecar::{app_handle_emit_sink, resolve_spawn_config, BridgeError, SidecarState};
+  |                      ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::event_hub::publish_runtime_event`
+  --> src/commands/notification.rs:24:5
+   |
+24 | use crate::event_hub::publish_runtime_event;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/remote_server.rs:2:5
+  |
+2 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `AppHandle`
+  --> src/remote_server.rs:50:13
+   |
+50 | use tauri::{AppHandle, Manager};
+   |             ^^^^^^^^^
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> src/remote_server.rs:251:10
+    |
+251 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+251 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+251 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: unused import: `Manager`
+  --> src/remote_server.rs:50:24
+   |
+50 | use tauri::{AppHandle, Manager};
+   |                        ^^^^^^^
+
+warning: unused variable: `app`
+    --> src/remote_server.rs:1263:9
+     |
+1263 |     let app = ctx.app().clone();
+     |         ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `focus_window_and_workspace` is never used
+    --> src/commands/notification.rs:1065:8
+     |
+1065 | pub fn focus_window_and_workspace(app: &AppHandle, window_id: &str, workspace_id: Option<&str>) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+# exit=0 end=2026-12-03 15:59:09
