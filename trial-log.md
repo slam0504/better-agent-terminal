@@ -19,3 +19,4 @@
 - 角色：審查者／4.4：r1 需修正（commit 訊息含未驗證的 Linux 陳述、註解措辭過強）；已推送的訊息不可改寫，以新 commit body 更正，squash 時沿用更正後事實。r2 通過（受審 SHA c78120d）。
 - 角色：階段執行者／8.1：p2 worktree 環境準備（兩次 pnpm install --frozen-lockfile + build:tauri-sidecar）約 7.9 秒（pnpm store 已快取）；Rust 首次編譯未計時。
 - 角色：整合者／4.5→4.6：使用者只核准 p2 的 4.5 squash（13c4c10，Reviewed-SHA c78120d，核對通過、無衝突），4.6 延後到 p1 與 shell 修正整合後一起做，因為完整 desktop 必須避開 s13 共用的暫存目錄，而且整合分支目前仍有 agents 與 shell 兩項已知失敗。草案要求 4.5 和 4.6 在同一個終端機連續執行（MERGED_SHA），沒有寫到「只合併、延後驗證」的情況；之後補做 4.6 時 MERGED_SHA 已不存在，需由人決定以哪個 SHA 作為受測版本。4.5 本身沒有推送步驟，13c4c10 目前只在本機，尚未推送。
+- 角色：整合者／4.6：使用者 17:52 核准流程例外，先推送 p2 squash 13c4c10 到 feat/agents-scan-test 保存（推送前核對 HEAD、parent 7ad8e0d、遠端仍在 7ad8e0d、工作目錄乾淨），狀態標為「p2 已合併、整合待驗證」，不建立 chore(verify)。補做 4.6 的方式由使用者核定：最後一次 4.5 與 4.6 在同一次指令呼叫連續執行，使用當次的 MERGED_SHA。
