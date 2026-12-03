@@ -4169,9 +4169,19 @@ mod tests {
             }
         });
         let mut bytes = [0; 100];
-        assert_eq!(
-            stream.read_exact(&mut bytes).unwrap_err().kind(),
-            io::ErrorKind::TimedOut
+        // When the deadline expires mid-read, the socket read timeout reports it. Per the
+        // std docs this is usually WouldBlock on Unix and may be TimedOut on Windows. A read
+        // started after the deadline has passed returns TimedOut. The production read loops
+        // (handle_client and accept_websocket_tls) accept both kinds and also check the
+        // deadline. Without an absolute deadline, the writer closing would give UnexpectedEof.
+        let err = stream.read_exact(&mut bytes).unwrap_err();
+        assert!(
+            matches!(
+                err.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ),
+            "expected WouldBlock or TimedOut, got {:?}: {err}",
+            err.kind()
         );
         while !stream.expired() {
             thread::sleep(Duration::from_millis(1));
