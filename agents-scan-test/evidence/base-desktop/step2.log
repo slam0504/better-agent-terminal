@@ -1,0 +1,12 @@
+# sha=929c6468413397bc532433c6f4e6e393d578a3df
+# cwd=/Users/eason/playground/external/better-agent-terminal-integ
+# cmd=pnpm --dir node-sidecar install --frozen-lockfile
+# start=2026-12-03 16:19:41
+Lockfile is up to date, resolution step is skipped
+Packages: +101
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 0, reused 1, downloaded 0, added 0
+Progress: resolved 0, reused 101, downloaded 0, added 101, done
+
+Done in 1.3s using pnpm v10.33.2
+# exit=0 end=2026-12-03 16:19:42

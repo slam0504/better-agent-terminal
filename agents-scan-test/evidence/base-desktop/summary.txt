@@ -1,0 +1,22 @@
+# base HEAD=929c6468413397bc532433c6f4e6e393d578a3df want=929c6468413397bc532433c6f4e6e393d578a3df
+before status lines: 0
+step1 load-before: 2026-12-03 16:19:35 | 6.35 5.23 6.26 | cargo=0 rustc=0
+step1 load-after: 2026-12-03 16:19:41 | 6.07 5.21 6.24 | cargo=0 rustc=0
+step1 exit=0 | pnpm install --frozen-lockfile | tracked_changes=none untracked=0 | log sha256=906f54e93c78d4e709ada4da2fdfca098572c3bb901776c241838f902bb27fde
+step2 load-before: 2026-12-03 16:19:41 | 6.07 5.21 6.24 | cargo=0 rustc=0
+step2 load-after: 2026-12-03 16:19:42 | 6.07 5.21 6.24 | cargo=0 rustc=0
+step2 exit=0 | pnpm --dir node-sidecar install --frozen-lockfile | tracked_changes=none untracked=0 | log sha256=02e273a4abd521e1ece434a74567c045482d106c054a6fccc8011126ee818ea4
+step3 load-before: 2026-12-03 16:19:43 | 6.07 5.21 6.24 | cargo=0 rustc=0
+step3 load-after: 2026-12-03 16:19:44 | 6.07 5.21 6.24 | cargo=0 rustc=0
+step3 exit=0 | pnpm run build:tauri-sidecar | tracked_changes=none untracked=0 | log sha256=b177dccaa4704ed65acd75cdca8c8e531ba1d2228f83a790ae0e4248d2b22dc6
+step4 load-before: 2026-12-03 16:19:44 | 6.07 5.21 6.24 | cargo=0 rustc=0
+step4 load-after: 2026-12-03 16:20:18 | 25.11 10.22 8.04 | cargo=0 rustc=0
+step4 exit=0 | pnpm run check:tauri-rust | tracked_changes=none untracked=0 | log sha256=55266c0c212661d1a56d643db00f4a568a480691364a9c3b716c0f81d340abe8
+step5 load-before: 2026-12-03 16:20:18 | 25.11 10.22 8.04 | cargo=0 rustc=0
+step5 load-after: 2026-12-03 16:21:12 | 32.16 15.19 10.05 | cargo=0 rustc=0
+step5 exit=101 | pnpm run test:tauri-rust | tracked_changes=none untracked=0 | log sha256=7fbb20e5a70da0d231ad7f16120c77cdb9976ab0a117ddeba1981bcb2ff5d02d
+  result: test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s test result: ok. 73 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s test result: FAILED. 307 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.20s 
+  failed(預期): commands::claude::tests::supported_agents_native_reads_frontmatter
+  failed(預期): commands::shell::tests::reveal_target_falls_back_to_the_nearest_existing_ancestor
+  failed(預期): remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth
+DONE
