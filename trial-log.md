@@ -18,3 +18,4 @@
 - 角色：審查者／4.4：Codex `-s read-only` 下 `TcpListener::bind` 遭 sandbox 拒絕（PermissionDenied），無法獨立重跑測試，只能讀原始紀錄；r1、r2 皆列為未驗證項目。
 - 角色：審查者／4.4：r1 需修正（commit 訊息含未驗證的 Linux 陳述、註解措辭過強）；已推送的訊息不可改寫，以新 commit body 更正，squash 時沿用更正後事實。r2 通過（受審 SHA c78120d）。
 - 角色：階段執行者／8.1：p2 worktree 環境準備（兩次 pnpm install --frozen-lockfile + build:tauri-sidecar）約 7.9 秒（pnpm store 已快取）；Rust 首次編譯未計時。
+- 角色：整合者／4.5→4.6：使用者只核准 p2 的 4.5 squash（13c4c10，Reviewed-SHA c78120d，核對通過、無衝突），4.6 延後到 p1 與 shell 修正整合後一起做，因為完整 desktop 必須避開 s13 共用的暫存目錄，而且整合分支目前仍有 agents 與 shell 兩項已知失敗。草案要求 4.5 和 4.6 在同一個終端機連續執行（MERGED_SHA），沒有寫到「只合併、延後驗證」的情況；之後補做 4.6 時 MERGED_SHA 已不存在，需由人決定以哪個 SHA 作為受測版本。4.5 本身沒有推送步驟，13c4c10 目前只在本機，尚未推送。
