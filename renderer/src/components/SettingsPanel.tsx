@@ -3,8 +3,8 @@ import { useState, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import i18next from 'i18next'
 import QRCode from 'qrcode'
-import type { AppSettings, ShellType, FontType, ColorPresetId, StatuslineItemConfig, LanguageCode, ClaudeEffortMode, CodexEffortLevel } from '../types'
-import { FONT_OPTIONS, COLOR_PRESETS, SHELL_OPTIONS, STATUSLINE_ITEMS, CLAUDE_EFFORT_MODES, CODEX_EFFORT_LEVELS } from '../types'
+import type { AppSettings, ShellType, FontType, ColorPresetId, StatuslineItemConfig, LanguageCode, ClaudeEffortMode, CodexEffortLevel, AgyEffortLevel } from '../types'
+import { FONT_OPTIONS, COLOR_PRESETS, SHELL_OPTIONS, STATUSLINE_ITEMS, CLAUDE_EFFORT_MODES, CODEX_EFFORT_LEVELS, AGY_EFFORT_LEVELS } from '../types'
 import { settingsStore, parseStatuslineTemplate, exportStatuslineTemplate } from '../stores/settings-store'
 import { EnvVarEditor } from './EnvVarEditor'
 import { AgentPresetId, getVisiblePresets } from '../types/agent-presets'
@@ -12,7 +12,9 @@ import { buildConnectionUrl } from '../utils/connection-url'
 import { checkUpdatesNow, getUpdateState, subscribeUpdate } from '../lib/auto-update'
 import { CLAUDE_BUILTIN_MODELS } from '../utils/claude-model-presets'
 import { CODEX_MODELS } from '../utils/codex-models'
+import { AGY_MODELS } from '../utils/agy-models'
 import { LoginDialog } from './LoginDialog'
+import { formatAuthErrorMessage } from '../utils/error-message'
 
 interface SettingsPanelProps {
   onClose: () => void
@@ -74,7 +76,7 @@ interface CxDetectionStatus {
   error?: string
 }
 
-type RuntimeTool = 'node' | 'codex' | 'claude'
+type RuntimeTool = 'node' | 'codex' | 'claude' | 'agy'
 type RuntimeState = 'ready' | 'missing' | 'installing' | 'broken'
 type RuntimeSource = 'managed' | 'system' | 'bundled' | 'missing'
 
@@ -94,6 +96,7 @@ interface RuntimeStatus {
   node: RuntimeItemStatus
   codex: RuntimeItemStatus
   claude: RuntimeItemStatus
+  agy?: RuntimeItemStatus
 }
 
 interface RuntimeInstallResult {
@@ -288,7 +291,7 @@ export function SettingsPanel({ onClose, isRemoteProfile = false, remoteOrigin =
         setSwitchWarningShown(result.switchWarningShown)
       }
     } catch (e) {
-      host.debug.log?.(`[SettingsPanel] Failed to load accounts: ${e}`)
+      host.debug.log?.(`[SettingsPanel] Failed to load accounts: ${formatAuthErrorMessage(e, 'Unknown account error')}`)
     }
     setAccountsLoading(false)
   }, [])
@@ -630,7 +633,7 @@ export function SettingsPanel({ onClose, isRemoteProfile = false, remoteOrigin =
   ]
 
   const runtimeRows = runtimeStatus
-    ? [runtimeStatus.node, runtimeStatus.codex, runtimeStatus.claude]
+    ? [runtimeStatus.node, runtimeStatus.codex, runtimeStatus.claude, ...(runtimeStatus.agy ? [runtimeStatus.agy] : [])]
     : []
 
   return (
@@ -1018,6 +1021,48 @@ export function SettingsPanel({ onClose, isRemoteProfile = false, remoteOrigin =
                     ))}
                   </select>
                   <p className="settings-hint">{t('settings.defaultCodexEffortHint')}</p>
+                </div>
+                <div className="settings-group">
+                  <label>{t('settings.defaultAgyModel')}</label>
+                  <select
+                    value={settings.defaultAgyModelCustom ? CUSTOM_MODEL_OPTION : settings.defaultAgyModel || ''}
+                    onChange={e => {
+                      const value = e.target.value
+                      const custom = value === CUSTOM_MODEL_OPTION
+                      settingsStore.setDefaultAgyModel(custom ? settings.defaultAgyModel || '' : value, custom)
+                    }}
+                  >
+                    <option value="">{t('settings.agentModelDefault')}</option>
+                    {AGY_MODELS.map(model => (
+                      <option key={model.value} value={model.value}>
+                        {model.displayName}
+                      </option>
+                    ))}
+                    <option value={CUSTOM_MODEL_OPTION}>{t('settings.customModel')}</option>
+                  </select>
+                  {settings.defaultAgyModelCustom && (
+                    <input
+                      type="text"
+                      value={settings.defaultAgyModel || ''}
+                      onChange={e => settingsStore.setDefaultAgyModel(e.target.value, true)}
+                      placeholder={t('settings.customModelPlaceholder')}
+                    />
+                  )}
+                  <p className="settings-hint">{t('settings.defaultAgyModelHint')}</p>
+                </div>
+                <div className="settings-group">
+                  <label>{t('settings.defaultAgyEffort')}</label>
+                  <select
+                    value={settings.defaultAgyEffort || 'high'}
+                    onChange={e => settingsStore.setDefaultAgyEffort(e.target.value as AgyEffortLevel)}
+                  >
+                    {AGY_EFFORT_LEVELS.map(level => (
+                      <option key={level} value={level}>
+                        {level.charAt(0).toUpperCase() + level.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="settings-hint">{t('settings.defaultAgyEffortHint')}</p>
                 </div>
                 <div className="settings-group checkbox-group">
                   <label>
@@ -1599,7 +1644,7 @@ Reference: https://github.com/ind-igo/cx`
                       <div className="runtime-row-main">
                         <div className="runtime-row-title">
                           <span className={`runtime-state-dot ${item.state}`} />
-                          <span>{item.tool === 'node' ? 'Node' : item.tool === 'codex' ? 'Codex' : 'Claude'}</span>
+                          <span>{item.tool === 'node' ? 'Node' : item.tool === 'codex' ? 'Codex' : item.tool === 'agy' ? 'Antigravity (agy)' : 'Claude'}</span>
                           <span className={`runtime-state-pill ${item.state}`}>{item.state}</span>
                           <span className="runtime-source-pill">{item.source}</span>
                           {item.managedStale && (

@@ -1286,6 +1286,7 @@ fn effective_notification_cwd(options: Option<&Value>) -> Option<String> {
 fn agent_kind_from_options(options: &Value) -> Option<String> {
     match options.get("agentPreset").and_then(Value::as_str) {
         Some("codex-agent" | "codex-agent-worktree") => Some("codex".into()),
+        Some("agy-agent" | "agy-agent-worktree") => Some("agy".into()),
         Some("claude-code" | "claude-code-v2" | "claude-code-worktree") | None => {
             Some("claude".into())
         }
@@ -1669,6 +1670,28 @@ mod tests {
             agent_kind_from_options(&serde_json::json!({ "agentPreset": "claude-code-v2" }))
                 .as_deref(),
             Some("claude")
+        );
+        assert_eq!(
+            agent_kind_from_options(&serde_json::json!({ "agentPreset": "unknown" })),
+            None
+        );
+    }
+
+    #[test]
+    fn agent_kind_maps_agy_presets_without_capturing_agy_cli() {
+        assert_eq!(
+            agent_kind_from_options(&serde_json::json!({ "agentPreset": "agy-agent" }))
+                .as_deref(),
+            Some("agy")
+        );
+        assert_eq!(
+            agent_kind_from_options(&serde_json::json!({ "agentPreset": "agy-agent-worktree" }))
+                .as_deref(),
+            Some("agy")
+        );
+        assert_eq!(
+            agent_kind_from_options(&serde_json::json!({ "agentPreset": "agy-cli" })),
+            None
         );
         assert_eq!(
             agent_kind_from_options(&serde_json::json!({ "agentPreset": "unknown" })),

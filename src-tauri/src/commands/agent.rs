@@ -26,6 +26,9 @@ pub const AGENT_PRESET_IDS: &[&str] = &[
     "codex-agent-worktree",
     "codex-fugu",
     "codex-cli",
+    "agy-agent",
+    "agy-agent-worktree",
+    "agy-cli",
     "none",
 ];
 
@@ -247,6 +250,31 @@ fn agent_preset_metadata(id: &str) -> Option<Value> {
             "color": "#10a37f",
             "backend": "pty",
         }),
+        "agy-agent" => json!({
+            "id": "agy-agent",
+            "name": "Antigravity",
+            "icon": "✦",
+            "color": "#4285f4",
+            "command": "agy",
+            "backend": "sdk",
+        }),
+        "agy-agent-worktree" => json!({
+            "id": "agy-agent-worktree",
+            "name": "Antigravity (Worktree)",
+            "icon": "✦",
+            "color": "#4285f4",
+            "command": "agy",
+            "backend": "sdk",
+            "needsGitRepo": true,
+        }),
+        "agy-cli" => json!({
+            "id": "agy-cli",
+            "name": "Antigravity CLI",
+            "icon": "▶",
+            "color": "#4285f4",
+            "command": "agy",
+            "backend": "pty",
+        }),
         "none" => json!({
             "id": "none",
             "name": "Terminal",
@@ -303,5 +331,78 @@ mod tests {
         assert!(!presets
             .iter()
             .any(|preset| { preset.get("id").and_then(Value::as_str) == Some("claude-channel") }));
+    }
+
+    #[test]
+    fn agy_presets_are_registered_non_debug_with_expected_metadata() {
+        let codex_cli_pos = AGENT_PRESET_IDS
+            .iter()
+            .position(|id| *id == "codex-cli")
+            .expect("codex-cli in AGENT_PRESET_IDS");
+        let agy_agent_pos = AGENT_PRESET_IDS
+            .iter()
+            .position(|id| *id == "agy-agent")
+            .expect("agy-agent in AGENT_PRESET_IDS");
+        let agy_worktree_pos = AGENT_PRESET_IDS
+            .iter()
+            .position(|id| *id == "agy-agent-worktree")
+            .expect("agy-agent-worktree in AGENT_PRESET_IDS");
+        let agy_cli_pos = AGENT_PRESET_IDS
+            .iter()
+            .position(|id| *id == "agy-cli")
+            .expect("agy-cli in AGENT_PRESET_IDS");
+        let none_pos = AGENT_PRESET_IDS
+            .iter()
+            .position(|id| *id == "none")
+            .expect("none in AGENT_PRESET_IDS");
+
+        assert!(codex_cli_pos < agy_agent_pos);
+        assert!(agy_agent_pos < agy_worktree_pos);
+        assert!(agy_worktree_pos < agy_cli_pos);
+        assert!(agy_cli_pos < none_pos);
+
+        let regular_ids = agent_supported_session_type_ids_for_debug(false);
+        for id in ["agy-agent", "agy-agent-worktree", "agy-cli"] {
+            assert!(
+                regular_ids.contains(&id),
+                "expected {id} to be visible without BAT_DEBUG"
+            );
+        }
+
+        let presets = agent_supported_session_presets_for_debug(false);
+        let find_preset = |target_id: &str| {
+            presets
+                .iter()
+                .find(|preset| preset.get("id").and_then(Value::as_str) == Some(target_id))
+                .cloned()
+                .unwrap_or_else(|| panic!("missing preset metadata for {target_id}"))
+        };
+
+        let agy_agent = find_preset("agy-agent");
+        assert_eq!(agy_agent["name"], json!("Antigravity"));
+        assert_eq!(agy_agent["icon"], json!("✦"));
+        assert_eq!(agy_agent["color"], json!("#4285f4"));
+        assert_eq!(agy_agent["command"], json!("agy"));
+        assert_eq!(agy_agent["backend"], json!("sdk"));
+        assert!(agy_agent.get("needsGitRepo").is_none());
+        assert!(agy_agent.get("debug").is_none());
+
+        let agy_worktree = find_preset("agy-agent-worktree");
+        assert_eq!(agy_worktree["name"], json!("Antigravity (Worktree)"));
+        assert_eq!(agy_worktree["icon"], json!("✦"));
+        assert_eq!(agy_worktree["color"], json!("#4285f4"));
+        assert_eq!(agy_worktree["command"], json!("agy"));
+        assert_eq!(agy_worktree["backend"], json!("sdk"));
+        assert_eq!(agy_worktree["needsGitRepo"], json!(true));
+        assert!(agy_worktree.get("debug").is_none());
+
+        let agy_cli = find_preset("agy-cli");
+        assert_eq!(agy_cli["name"], json!("Antigravity CLI"));
+        assert_eq!(agy_cli["icon"], json!("▶"));
+        assert_eq!(agy_cli["color"], json!("#4285f4"));
+        assert_eq!(agy_cli["command"], json!("agy"));
+        assert_eq!(agy_cli["backend"], json!("pty"));
+        assert!(agy_cli.get("needsGitRepo").is_none());
+        assert!(agy_cli.get("debug").is_none());
     }
 }

@@ -1,10 +1,11 @@
 import { host } from '../host-api'
-import type { AppSettings, ShellType, FontType, ColorPresetId, EnvVariable, AgentCommandType, StatuslineItemConfig, StatuslineItemId, LanguageCode, ClaudeEffortMode, CodexEffortLevel } from '../types'
+import type { AppSettings, ShellType, FontType, ColorPresetId, EnvVariable, AgentCommandType, StatuslineItemConfig, StatuslineItemId, LanguageCode, ClaudeEffortMode, CodexEffortLevel, AgyEffortLevel } from '../types'
 import type { AgentPresetId } from '../types/agent-presets'
 import { getAgentPreset } from '../types/agent-presets'
-import { CODEX_EFFORT_LEVELS, FONT_OPTIONS, COLOR_PRESETS, AGENT_COMMAND_OPTIONS, STATUSLINE_ITEMS } from '../types'
+import { AGY_EFFORT_LEVELS, CODEX_EFFORT_LEVELS, FONT_OPTIONS, COLOR_PRESETS, AGENT_COMMAND_OPTIONS, STATUSLINE_ITEMS } from '../types'
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_OPUS_47_1M_PRESET, normalizeClaudeModelSelection } from '../utils/claude-model-presets'
 import { CODEX_MODELS } from '../utils/codex-models'
+import { AGY_MODELS } from '../utils/agy-models'
 
 type Listener = () => void
 
@@ -47,6 +48,7 @@ const defaultSettings: AppSettings = {
   fastModeEpoch: 0,
   defaultEffort: 'high',
   defaultCodexEffort: 'high',
+  defaultAgyEffort: 'high',
   remoteServerAutoStart: false,
   remoteServerPort: 9876,
   remoteServerBindInterface: 'localhost',
@@ -318,6 +320,16 @@ class SettingsStore {
     this.save()
   }
 
+  setDefaultAgyModel(model: string, custom = this.settings.defaultAgyModelCustom === true): void {
+    this.settings = {
+      ...this.settings,
+      defaultAgyModel: model.trim() || undefined,
+      defaultAgyModelCustom: custom || undefined,
+    }
+    this.notify()
+    this.save()
+  }
+
   setDefaultEffort(effort: ClaudeEffortMode): void {
     this.settings = { ...this.settings, defaultEffort: effort }
     this.notify()
@@ -326,6 +338,13 @@ class SettingsStore {
 
   setDefaultCodexEffort(effort: CodexEffortLevel): void {
     this.settings = { ...this.settings, defaultCodexEffort: effort }
+    this.notify()
+    this.save()
+  }
+
+  setDefaultAgyEffort(effort: AgyEffortLevel): void {
+    const normalized = AGY_EFFORT_LEVELS.includes(effort) ? effort : 'high'
+    this.settings = { ...this.settings, defaultAgyEffort: normalized }
     this.notify()
     this.save()
   }
@@ -496,11 +515,16 @@ class SettingsStore {
         parsed.defaultClaudeModel = normalizeClaudeModelSelection(parsed.defaultClaudeModel)
         parsed.defaultModel = undefined
         parsed.defaultCodexModel = typeof parsed.defaultCodexModel === 'string' ? parsed.defaultCodexModel || undefined : undefined
+        parsed.defaultAgyModel = typeof parsed.defaultAgyModel === 'string' ? parsed.defaultAgyModel.trim() || undefined : undefined
         parsed.defaultClaudeModelCustom = parsed.defaultClaudeModelCustom === true || (!!parsed.defaultClaudeModel && !isModelInList(parsed.defaultClaudeModel, CLAUDE_BUILTIN_MODELS)) || undefined
         parsed.defaultCodexModelCustom = parsed.defaultCodexModelCustom === true || (!!parsed.defaultCodexModel && !isModelInList(parsed.defaultCodexModel, CODEX_MODELS)) || undefined
+        parsed.defaultAgyModelCustom = parsed.defaultAgyModelCustom === true || (!!parsed.defaultAgyModel && !isModelInList(parsed.defaultAgyModel, AGY_MODELS)) || undefined
         if (!parsed.defaultCodexEffort && CODEX_EFFORT_LEVELS.includes(parsed.defaultEffort)) {
           parsed.defaultCodexEffort = parsed.defaultEffort
         }
+        parsed.defaultAgyEffort = typeof parsed.defaultAgyEffort === 'string' && AGY_EFFORT_LEVELS.includes(parsed.defaultAgyEffort as AgyEffortLevel)
+          ? parsed.defaultAgyEffort
+          : defaultSettings.defaultAgyEffort
         parsed.defaultAgent = normalizeDefaultAgent(parsed.defaultAgent)
         parsed.allowFastMode = parsed.allowFastMode === true
         parsed.autoResumeAfterRateLimit = parsed.autoResumeAfterRateLimit === true

@@ -5,6 +5,7 @@
 
 import { registerHandler, sendEvent } from '../lib/protocol.mjs'
 import { sessions, saveSessionConfig } from '../lib/state.mjs'
+import { isAgySession, resolveAgyAskUser, resolveAgyPermission } from './agy.mjs'
 
 // Tools that acceptEdits mode auto-approves without surfacing a UI prompt.
 // Mirror of electron/claude-agent-manager.ts:793.
@@ -125,6 +126,7 @@ registerHandler('claude.resolvePermission', async (params) => {
   const result = params?.result
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (typeof toolUseId !== 'string' || !toolUseId) return false
+  if (isAgySession(sessionId)) return resolveAgyPermission(params)
   const session = sessions.get(sessionId)
   if (!session) return false
   const pending = session.pendingPermissions.get(toolUseId)
@@ -148,6 +150,7 @@ registerHandler('claude.resolveAskUser', async (params) => {
   const answers = params?.answers
   if (typeof sessionId !== 'string' || !sessionId) return false
   if (typeof toolUseId !== 'string' || !toolUseId) return false
+  if (isAgySession(sessionId)) return resolveAgyAskUser(params)
   const session = sessions.get(sessionId)
   if (!session) return false
   const pending = session.pendingAskUser.get(toolUseId)

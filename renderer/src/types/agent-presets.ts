@@ -15,7 +15,7 @@ export interface AgentPreset {
   needsGitRepo?: boolean; // 需要 git repo（worktree 類）
 }
 
-export type AgentPresetId = 'claude-code' | 'claude-channel' | 'claude-cli-agent' | 'claude-code-v2' | 'claude-code-worktree' | 'claude-cli' | 'claude-cli-worktree' | 'codex-agent' | 'codex-agent-worktree' | 'codex-fugu' | 'codex-cli' | 'none';
+export type AgentPresetId = 'claude-code' | 'claude-channel' | 'claude-cli-agent' | 'claude-code-v2' | 'claude-code-worktree' | 'claude-cli' | 'claude-cli-worktree' | 'codex-agent' | 'codex-agent-worktree' | 'codex-fugu' | 'codex-cli' | 'agy-agent' | 'agy-agent-worktree' | 'agy-cli' | 'none';
 
 export const AGENT_PRESETS: AgentPreset[] = [
   {
@@ -109,6 +109,31 @@ export const AGENT_PRESETS: AgentPreset[] = [
     backend: 'pty',
   },
   {
+    id: 'agy-agent',
+    name: 'Antigravity',
+    icon: '✦',
+    color: '#4285f4',
+    command: 'agy',
+    backend: 'sdk',
+  },
+  {
+    id: 'agy-agent-worktree',
+    name: 'Antigravity (Worktree)',
+    icon: '✦',
+    color: '#4285f4',
+    command: 'agy',
+    backend: 'sdk',
+    needsGitRepo: true,
+  },
+  {
+    id: 'agy-cli',
+    name: 'Antigravity CLI',
+    icon: '▶',
+    color: '#4285f4',
+    command: 'agy',
+    backend: 'pty',
+  },
+  {
     id: 'none',
     name: 'Terminal',
     icon: '⌘',
@@ -122,6 +147,15 @@ export function getAgentPreset(id: string): AgentPreset | undefined {
 
 export function getDefaultAgentPreset(): AgentPreset {
   return AGENT_PRESETS.find(p => p.id === 'claude-code') || AGENT_PRESETS[0];
+}
+
+export function isAgyAgentPreset(id?: string | null): boolean {
+  return id === 'agy-agent' || id === 'agy-agent-worktree';
+}
+
+export function isSdkAgentPreset(id?: string | null): boolean {
+  if (!id || id === 'none') return false;
+  return getAgentPreset(id)?.backend === 'sdk';
 }
 
 /** Get presets visible in UI, filtering debug-only presets unless BAT_DEBUG is set */

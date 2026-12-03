@@ -47,6 +47,9 @@ export function isUltracodeEffortMode(mode?: string): boolean {
 export const CODEX_EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
 export type CodexEffortLevel = typeof CODEX_EFFORT_LEVELS[number]
 
+export const AGY_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh'] as const
+export type AgyEffortLevel = typeof AGY_EFFORT_LEVELS[number]
+
 export const CODEX_SANDBOX_MODES = ['read-only', 'workspace-write', 'danger-full-access'] as const
 export type CodexSandboxMode = typeof CODEX_SANDBOX_MODES[number]
 
@@ -278,8 +281,11 @@ export interface AppSettings {
   defaultClaudeModelCustom?: boolean;  // Claude 模型欄位是否使用自訂輸入模式
   defaultCodexModel?: string;   // Codex 預設模型（空 = 使用 Agent 自己的預設）
   defaultCodexModelCustom?: boolean;   // Codex 模型欄位是否使用自訂輸入模式
+  defaultAgyModel?: string;     // Antigravity 預設模型（空 = 使用 Agent 自己的預設）
+  defaultAgyModelCustom?: boolean;     // Antigravity 模型欄位是否使用自訂輸入模式
   defaultEffort?: ClaudeEffortMode;  // Claude 預設 effort/mode
   defaultCodexEffort?: CodexEffortLevel;  // Codex 預設 effort level
+  defaultAgyEffort?: AgyEffortLevel;      // Antigravity 預設 thought level
   codexUnifiedAccounts?: boolean;  // Tier 2: share one CODEX_HOME so Codex accounts see the same sessions (opt-in, default off)
   codexSharedHome?: string;        // Optional override for the unified runtime CODEX_HOME (default ~/.codex)
   showDockBadge?: boolean;               // Dock 圖示顯示待處理數量

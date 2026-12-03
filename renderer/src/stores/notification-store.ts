@@ -17,7 +17,7 @@ export interface NotificationEntry {
   error?: string
   timestamp: number
   read: boolean
-  agentKind?: 'claude' | 'codex'
+  agentKind?: 'claude' | 'codex' | 'agy'
   // Absent = agent completion (default). 'remote-client' = a new remote
   // client connected to the host; rendered from `title`, not workspace.
   kind?: 'remote-client'

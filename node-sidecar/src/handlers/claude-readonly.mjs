@@ -22,6 +22,17 @@ import {
   isCodexSession,
   listCodexSessions,
 } from './codex.mjs'
+import {
+  cleanupAgyWorktree,
+  getAgyAccountInfo,
+  getAgySupportedCommands,
+  getAgySupportedEfforts,
+  getAgySupportedModels,
+  getAgyWorktreeStatus,
+  isAgyAgentPreset,
+  isAgySession,
+  listAgySessions,
+} from './agy.mjs'
 
 const CLAUDE_PROJECTS_DIR = join(homedir(), '.claude', 'projects')
 const PREVIEW_LINE_LIMIT = 200
@@ -183,6 +194,7 @@ registerHandler('claude.getCliPath', async () => findClaudeCliPath() ?? '')
 registerHandler('claude.listSessions', async (params) => {
   const cwd = typeof params?.cwd === 'string' ? params.cwd : ''
   if (params?.agentKind === 'codex') return cwd ? listCodexSessions(cwd) : []
+  if (params?.agentKind === 'agy') return cwd ? listAgySessions(cwd) : []
   if (!cwd) return []
   return listSessionsFallback(cwd)
 })
@@ -290,7 +302,9 @@ export function __resetMetadataCacheForTests() {
 // In release builds without bundled node_modules, the SDK import will
 // fail and we silently return builtins. Drift guard test still applies.
 registerHandler('claude.getSupportedModels', async (params) => {
-  if (isCodexSession(String(params?.sessionId ?? ''))) return getCodexSupportedModels()
+  const sessionId = String(params?.sessionId ?? '')
+  if (isCodexSession(sessionId)) return getCodexSupportedModels()
+  if (isAgyAgentPreset(params?.agentPreset) || isAgySession(sessionId)) return getAgySupportedModels(params)
   return cachedSdkRead('getSupportedModels', async () => {
     const builtins = CLAUDE_BUILTIN_MODELS.map(m => ({ ...m, source: 'builtin' }))
     try {
@@ -338,29 +352,46 @@ function readFromLiveQuery(sessionId, method, fallback) {
     .catch(() => fallback)
 }
 
-registerHandler('claude.getSupportedCommands', async (params) =>
-  isCodexSession(String(params?.sessionId ?? '')) ? [] : cachedSdkRead(`getSupportedCommands:${params?.sessionId ?? ''}`, async () => {
+registerHandler('claude.getSupportedEfforts', async (params) => {
+  const sessionId = String(params?.sessionId ?? '')
+  if (isAgyAgentPreset(params?.agentPreset) || isAgySession(sessionId)) {
+    return getAgySupportedEfforts(params)
+  }
+  return ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']
+})
+
+registerHandler('claude.getSupportedCommands', async (params) => {
+  const sessionId = String(params?.sessionId ?? '')
+  if (isCodexSession(sessionId)) return []
+  if (isAgyAgentPreset(params?.agentPreset) || isAgySession(sessionId)) return getAgySupportedCommands(params)
+  return cachedSdkRead(`getSupportedCommands:${sessionId}`, async () => {
     const result = await readFromLiveQuery(params?.sessionId, 'supportedCommands', [])
     return Array.isArray(result) ? result : []
   }, isNonEmptyList)
-)
-registerHandler('claude.getSupportedAgents', async (params) =>
-  isCodexSession(String(params?.sessionId ?? '')) ? [] : cachedSdkRead(`getSupportedAgents:${params?.sessionId ?? ''}`, async () => {
+})
+registerHandler('claude.getSupportedAgents', async (params) => {
+  const sessionId = String(params?.sessionId ?? '')
+  if (isCodexSession(sessionId) || isAgyAgentPreset(params?.agentPreset) || isAgySession(sessionId)) return []
+  return cachedSdkRead(`getSupportedAgents:${sessionId}`, async () => {
     const result = await readFromLiveQuery(params?.sessionId, 'supportedAgents', [])
     return Array.isArray(result) ? result : []
   }, isNonEmptyList)
-)
-registerHandler('claude.getAccountInfo', async (params) =>
-  isCodexSession(String(params?.sessionId ?? '')) ? null : cachedSdkRead(`getAccountInfo:${params?.sessionId ?? ''}`, async () => {
+})
+registerHandler('claude.getAccountInfo', async (params) => {
+  const sessionId = String(params?.sessionId ?? '')
+  if (isCodexSession(sessionId)) return null
+  if (isAgyAgentPreset(params?.agentPreset) || isAgySession(sessionId)) return getAgyAccountInfo(params)
+  return cachedSdkRead(`getAccountInfo:${sessionId}`, async () => {
     const result = await readFromLiveQuery(params?.sessionId, 'accountInfo', null)
     return result ?? null
   })
-)
+})
 
 registerHandler('claude.getWorktreeStatus', async (params) => {
   const sessionId = String(params?.sessionId ?? '')
   if (!sessionId) return null
   if (isCodexSession(sessionId)) return getCodexWorktreeStatus(params)
+  if (isAgySession(sessionId)) return getAgyWorktreeStatus(params)
   const info = activeWorktrees.get(sessionId)
   if (!info) return null
   return worktreeStatus(sessionId)
@@ -392,6 +423,7 @@ registerHandler('claude.cleanupWorktree', async (params) => {
   const deleteBranch = params?.deleteBranch !== false
   if (!sessionId) return false
   if (isCodexSession(sessionId)) return cleanupCodexWorktree(params)
+  if (isAgySession(sessionId)) return cleanupAgyWorktree(params)
   try {
     const info = activeWorktrees.get(sessionId)
     await worktreeRemove(sessionId, deleteBranch)

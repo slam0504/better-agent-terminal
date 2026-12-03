@@ -1,5 +1,5 @@
 import type { AgentPresetId } from './agent-presets'
-import { CODEX_EFFORT_LEVELS, type AgentParamValue } from './index'
+import { AGY_EFFORT_LEVELS, CODEX_EFFORT_LEVELS, type AgentParamValue } from './index'
 import { settingsStore } from '../stores/settings-store'
 
 export interface AgentParamOption {
@@ -55,8 +55,26 @@ function getCodexAgentParamDefinitions(): AgentParamDefinition[] {
   ]
 }
 
+function getAgyAgentParamDefinitions(): AgentParamDefinition[] {
+  const settings = settingsStore.getSettings()
+  const defaultEffort = settings.defaultAgyEffort && AGY_EFFORT_LEVELS.includes(settings.defaultAgyEffort)
+    ? settings.defaultAgyEffort
+    : 'high'
+
+  return [
+    {
+      key: 'effortLevel',
+      label: 'Antigravity thinking level',
+      type: 'select',
+      defaultValue: defaultEffort,
+      options: AGY_EFFORT_LEVELS.map(level => ({ value: level, label: `effort: ${level}` })),
+    },
+  ]
+}
+
 function getAgentParamDefinitions(agentPreset?: AgentPresetId | null): AgentParamDefinition[] {
   if (agentPreset === 'codex-agent' || agentPreset === 'codex-agent-worktree') return getCodexAgentParamDefinitions()
+  if (agentPreset === 'agy-agent' || agentPreset === 'agy-agent-worktree') return getAgyAgentParamDefinitions()
   return []
 }
 

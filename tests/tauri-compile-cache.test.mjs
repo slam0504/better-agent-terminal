@@ -23,7 +23,10 @@ assert.doesNotMatch(cargo, /crate-type\s*=.*(?:staticlib|cdylib)/)
 
 assert.doesNotMatch(buildScript, /BAT_BUNDLE_MODE/)
 assert.doesNotMatch(lib, /generate_context!\(\)/)
-assert.match(main, /run\(tauri::generate_context!\(\)\)/)
+// main.rs builds the context once and hands it to whichever entry point runs
+// (headless server CLI or the desktop app); the macro must stay in the binary.
+assert.match(main, /let\s+context\s*=\s*tauri::generate_context!\(\);/)
+assert.match(main, /better_agent_terminal_lib::run\(context\)/)
 assert.match(serverMain, /run_headless_server_cli\(\s*tauri::generate_context!\(\)/)
 assert.match(update, /read_to_string\(dir\.join\("bundle-mode\.txt"\)\)/)
 assert.equal(JSON.parse(config).bundle.resources['target/bundle-mode.txt'], 'bundle-mode.txt')

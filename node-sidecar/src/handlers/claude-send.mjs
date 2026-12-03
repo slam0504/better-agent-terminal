@@ -39,6 +39,7 @@ import {
   appendSessionMessage,
   appendSessionStream,
   clearSessionStream,
+  cancelPendingSends,
   updateSessionToolResult,
 } from '../lib/state.mjs'
 import { hasSdkOverrideForTests, loadAnthropicSdk } from '../lib/sdk-loader.mjs'
@@ -58,6 +59,7 @@ import { buildCanUseTool } from './claude-permission.mjs'
 import { invalidateSessionCommandCache } from './claude-readonly.mjs'
 import { LiveQuery } from '../lib/live-query.mjs'
 import { isCodexSession, sendCodexMessage, isCodexAgentPreset } from './codex.mjs'
+import { isAgySession, sendAgyMessage, isAgyAgentPreset, interruptAgyTurn } from './agy.mjs'
 
 let userEchoSeq = 0
 const MAX_CLIENT_MESSAGE_REQUESTS = 256
@@ -1233,6 +1235,9 @@ async function performSendMessage(params, onAccepted) {
   if (isCodexSession(sessionId)) {
     return sendCodexMessage(params)
   }
+  if (isAgySession(sessionId)) {
+    return sendAgyMessage(params, onAccepted)
+  }
   const prompt = typeof params?.prompt === 'string' ? params.prompt : ''
   const images = Array.isArray(params?.images) ? params.images : null
   const s = ensureSession(sessionId)
@@ -1240,6 +1245,9 @@ async function performSendMessage(params, onAccepted) {
   const isCurrent = () => sessions.get(sessionId) === s && !s.reloading && (s.runtimeGeneration || 0) === generation
   if (isCodexAgentPreset(s.agentPreset)) {
     throw new Error(`claude.sendMessage(${shortSessionId(sessionId)}): codex session not initialized; restart the Codex agent`)
+  }
+  if (isAgyAgentPreset(s.agentPreset)) {
+    throw new Error(`claude.sendMessage(${shortSessionId(sessionId)}): agy session not initialized; restart the Antigravity agent`)
   }
   const sid = shortSessionId(sessionId)
   if (s.isResting) s.isResting = false
@@ -1387,7 +1395,7 @@ registerHandler('claude.sendMessage', async (params) => {
   // clientMessageId bookkeeping: otherwise the failed request creates a
   // phantom session whose duplicate record blocks the renderer's recovery
   // retry, and getSessionState incorrectly reports that the session exists.
-  if (!isCodexSession(sessionId) && !sessionCwd(s)) {
+  if (!isCodexSession(sessionId) && !isAgySession(sessionId) && !sessionCwd(s)) {
     sessions.delete(sessionId)
     throw new Error(missingSessionCwdError(sessionId))
   }
@@ -1417,22 +1425,22 @@ registerHandler('claude.sendMessage', async (params) => {
       acceptedAt: Date.now(),
     })
   }
-  if (!isCodexSession(sessionId)) {
+  if (!isCodexSession(sessionId) && !isAgySession(sessionId)) {
     emitUserEcho(params, sessionId, prompt, images)
   }
   const wasQueued = Boolean(s.sendQueue)
   if (wasQueued) {
     logInfo(`claude.sendMessage(${sid}): queued behind active turn`)
   }
-  // Esc (interruptTurn/abortSession) marks this token cancelled so a send
-  // still waiting in line here — not yet the live turn — is skipped instead
-  // of silently firing once the interrupted/aborted turn it was queued
-  // behind clears. Only ever read by THIS call's own .then() below, so a
-  // later sendMessage overwriting s.pendingSendCancel with its own fresh
-  // token can't affect an already-queued one.
+  // Esc (interruptTurn/abortSession) marks every queued token cancelled so
+  // all sends still waiting in line here — not yet the live turn — are
+  // skipped instead of silently firing once the interrupted/aborted turn they
+  // were queued behind clears. Each call tracks its own token in
+  // s.pendingSendCancels and removes it once it begins running or settles.
   const cancelToken = { cancelled: false }
   const generation = s.runtimeGeneration || 0
-  s.pendingSendCancel = cancelToken
+  if (!(s.pendingSendCancels instanceof Set)) s.pendingSendCancels = new Set()
+  s.pendingSendCancels.add(cancelToken)
   // Two settle points, deliberately: `accepted` answers the RPC as soon as the
   // prompt is in the SDK's hands, while `queued` stays the turn-long promise
   // that the next send chains behind. Splitting them fixes the acknowledgement
@@ -1455,9 +1463,11 @@ registerHandler('claude.sendMessage', async (params) => {
       logInfo(`claude.sendMessage(${sid}): cancelled before it became the active turn`)
       return { ok: false, cancelled: true }
     }
+    s.pendingSendCancels?.delete(cancelToken)
     return performSendMessage(params, onAccepted)
   })
   const queued = run.finally(() => {
+    s.pendingSendCancels?.delete(cancelToken)
     if (s.sendQueue === queued) s.sendQueue = null
   })
   s.sendQueue = queued
@@ -1518,7 +1528,10 @@ registerHandler('claude.interruptTurn', async (params) => {
   // Esc always cancels whatever is still waiting in the send queue, even if
   // there's no live turn to interrupt below (it may have just finished) —
   // otherwise a message queued behind it fires right after despite the stop.
-  if (s?.pendingSendCancel) s.pendingSendCancel.cancelled = true
+  cancelPendingSends(s)
+  if (isAgySession(sessionId)) {
+    return interruptAgyTurn(params)
+  }
   if (!s || !s.liveQuery || !s.streaming) {
     return { ok: false, error: 'no active turn to interrupt' }
   }
@@ -1544,6 +1557,9 @@ registerHandler('claude.stopTask', async (params) => {
   }
   if (typeof taskId !== 'string' || !taskId) {
     throw new Error('claude.stopTask: missing taskId / toolUseId')
+  }
+  if (isAgySession(sessionId)) {
+    return { ok: false, error: 'no active task for agy session' }
   }
   const s = sessions.get(sessionId)
   const query = s?.currentQuery
