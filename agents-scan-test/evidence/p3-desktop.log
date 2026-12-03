@@ -1,0 +1,808 @@
+SHA=4bda7787bba5835adace8bbef774531025fd718e
+CMD=pnpm run test:tauri-rust
+
+> better-agent-terminal@0.0.1-dev test:tauri-rust /Users/eason/playground/external/better-agent-terminal-p3
+> cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib
+
+   Compiling better-agent-terminal v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/src-tauri)
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> crates/bat-filesystem/src/lib.rs:102:10
+    |
+102 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+102 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+102 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: `bat-filesystem` (lib) generated 1 warning (run `cargo fix --lib -p bat-filesystem` to apply 1 suggestion)
+warning: function `home_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:162:4
+    |
+162 | fn home_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `claude_config_dir` is never used
+   --> crates/bat-accounts/src/account_store.rs:172:4
+    |
+172 | fn claude_config_dir() -> Option<PathBuf> {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: `bat-accounts` (lib) generated 2 warnings
+warning: `bat-filesystem` (lib test) generated 1 warning (1 duplicate)
+warning: `bat-accounts` (lib test) generated 2 warnings (2 duplicates)
+warning: unused import: `linux_wayland`
+  --> src/lib.rs:12:28
+   |
+12 |     electron_safe_storage, linux_wayland, log_file, native_keyring, network_addresses, path_guard,
+   |                            ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `crate::app_data`
+ --> src/codex_app_server.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/codex_auth.rs:17:5
+   |
+17 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/commands/app.rs:8:5
+  |
+8 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+  --> src/commands/claude.rs:14:5
+   |
+14 | use crate::app_data;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused imports: `app_handle_emit_sink` and `resolve_spawn_config`
+ --> src/commands/claude_channel.rs:3:22
+  |
+3 | use crate::sidecar::{app_handle_emit_sink, resolve_spawn_config, BridgeError, SidecarState};
+  |                      ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `app_handle_emit_sink` and `resolve_spawn_config`
+ --> src/commands/claude_cli.rs:3:22
+  |
+3 | use crate::sidecar::{app_handle_emit_sink, resolve_spawn_config, BridgeError, SidecarState};
+  |                      ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::event_hub::publish_runtime_event`
+  --> src/commands/notification.rs:24:5
+   |
+24 | use crate::event_hub::publish_runtime_event;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::app_data`
+ --> src/remote_server.rs:2:5
+  |
+2 | use crate::app_data;
+  |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `AppHandle`
+  --> src/remote_server.rs:50:13
+   |
+50 | use tauri::{AppHandle, Manager};
+   |             ^^^^^^^^^
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> src/remote_server.rs:251:10
+    |
+251 |         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |          ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+251 -         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+251 +         .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+    |
+
+warning: unused import: `Manager`
+  --> src/remote_server.rs:50:24
+   |
+50 | use tauri::{AppHandle, Manager};
+   |                        ^^^^^^^
+
+warning: unused variable: `app`
+    --> src/remote_server.rs:1263:9
+     |
+1263 |     let app = ctx.app().clone();
+     |         ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `focus_window_and_workspace` is never used
+    --> src/commands/notification.rs:1065:8
+     |
+1065 | pub fn focus_window_and_workspace(app: &AppHandle, window_id: &str, workspace_id: Option<&str>) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `better-agent-terminal` (lib test) generated 14 warnings (run `cargo fix --lib -p better-agent-terminal --tests` to apply 12 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.40s
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_accounts-ee084984573967ef)
+
+running 11 tests
+test account_store::tests::auth_status_parse_matches_cli_json ... ok
+test codex_account_store::tests::index_strips_invalid_active_id ... ok
+test account_store::tests::account_index_strips_invalid_active_id ... ok
+test account_store::tests::write_index_replaces_an_existing_file_and_leaves_no_temp_behind ... ok
+test codex_account_store::tests::jwt_email_fallback_reads_id_token ... ok
+test account_store::tests::active_account_marker_never_rewrites_credentials ... ok
+test codex_account_store::tests::derive_id_is_stable_and_shaped ... ok
+test codex_account_store::tests::merge_collision_writes_sidecar ... ok
+test codex_account_store::tests::migrate_does_not_activate_empty_shared_home ... ok
+test codex_account_store::tests::migrate_merges_sessions_and_is_idempotent ... ok
+test codex_account_store::tests::switch_preserves_sessions_and_replaces_only_auth ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_agent_bridge-5dbebe8a26284e5f)
+
+running 29 tests
+test tests::alloc_id_starts_at_one_and_increments ... ok
+test tests::end_to_end_bundled_node_runs_sidecar ... ok
+test tests::end_to_end_bundled_sdk_loads_through_bundled_node ... ok
+test tests::choose_node_path_keeps_managed_first_and_system_fallback ... ok
+test tests::choose_node_path_prefers_bundled_before_system ... ok
+test tests::find_bundled_node_finds_flat_fallback ... ok
+test tests::find_bundled_node_finds_platform_arch_layout ... ok
+test tests::find_bundled_node_prefers_platform_subdir_over_flat ... ok
+test tests::find_bundled_node_returns_none_for_missing_dir ... ok
+test tests::pending_table_drain_returns_all ... ok
+test tests::find_node_in_dirs_finds_candidate_without_path_env ... ok
+test tests::find_sidecar_script_prefers_dist_for_resources ... ok
+test tests::pending_table_inserts_and_takes ... ok
+test tests::reply_parses_error ... ok
+test tests::reply_parses_event_no_id ... ok
+test tests::restart_backoff_blocks_after_repeated_failures ... ok
+test tests::sidecar_exit_log_line_has_exit_prefix ... ok
+test tests::reply_parses_ok_result ... ok
+test tests::sidecar_log_line_has_stderr_prefix ... ok
+test tests::sidecar_spawn_log_line_includes_launch_paths_and_mode ... ok
+test tests::tauri_conf_bundles_sidecar_entry ... ok
+test tests::tauri_conf_enables_native_dragdrop_path_events ... ok
+test tests::end_to_end_stderr_tail_surfaces_in_child_exited_error ... ok
+test tests::end_to_end_concurrent_calls_correlate_by_id ... ok
+test tests::end_to_end_unknown_method_errors ... ok
+test tests::end_to_end_session_state_round_trip ... ok
+test tests::end_to_end_ping_round_trip ... ok
+test tests::end_to_end_session_lifecycle_emits_events ... ok
+test tests::end_to_end_claude_stubs ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_app_storage-a887a5965965bde3)
+
+running 73 tests
+test latency_store::tests::a_clock_stuck_before_the_epoch_does_not_fold_onto_one_day ... ok
+test latency_store::tests::a_day_index_becomes_the_iso_date_it_names ... ok
+test latency_store::tests::a_host_with_no_data_dir_still_forwards_everything_else ... ok
+test profile::tests::activate_profile_appends_without_dropping_existing_active_profiles ... ok
+test latency_store::tests::a_sample_lands_in_the_file_for_its_own_day ... ok
+test latency_store::tests::a_local_day_that_straddles_utc_midnight_is_read_whole ... ok
+test latency_store::tests::a_torn_line_costs_only_itself ... ok
+test latency_store::tests::samples_come_back_oldest_first_however_they_were_written ... ok
+test latency_store::tests::the_tap_stores_latency_samples_and_forwards_nothing_else ... ok
+test profile::tests::duplicated_snapshot_gets_an_independent_runtime_namespace ... ok
+test profile::tests::list_serializes_camel_case ... ok
+test latency_store::tests::writing_into_a_new_day_prunes_the_one_that_just_expired ... ok
+test latency_store::tests::a_range_read_spans_day_files_and_excludes_what_falls_outside ... ok
+test latency_store::tests::the_retention_window_keeps_the_oldest_day_it_promises_and_drops_the_next ... ok
+test profile::tests::snapshot_migrates_v1_shape ... ok
+test profile::tests::snapshot_round_trip_uses_electron_v2_shape ... ok
+test profile::tests::duplicate_assigns_new_id_and_name ... ok
+test settings::tests::clear_terminal_history_missing_dir_is_success ... ok
+test settings::tests::clear_terminal_history_removes_entries_but_keeps_zsh_wrapper ... ok
+test settings::tests::cx_resolve_configured_pass_through_for_abs_and_relative ... ok
+test settings::tests::cx_run_version_failure_returns_err ... ok
+test settings::tests::cx_settings_parses_minimal_and_full_shape ... ok
+test settings::tests::fast_policy_requires_debug_and_explicit_opt_in ... ok
+test settings::tests::saving_settings_revokes_fast_for_old_clients_and_preserves_epoch ... ok
+test settings::tests::settings_path_uses_settings_json_filename ... ok
+test settings::tests::unix_shells_resolve_to_canonical_paths ... ok
+test settings::tests::unknown_shell_is_returned_verbatim ... ok
+test settings::tests::windows_auto_falls_back_to_powershell_exe ... ok
+test settings::tests::windows_cmd_and_powershell_are_handled ... ok
+test settings::tests::windows_pwsh_prefers_program_files ... ok
+test settings::tests::windows_pwsh_without_install_returns_pwsh_exe ... ok
+test snippet::tests::create_increments_next_id_and_defaults_fields ... ok
+test snippet::tests::delete_returns_true_only_when_id_matched ... ok
+test snippet::tests::load_from_corrupt_file_yields_empty ... ok
+test snippet::tests::load_from_missing_file_yields_empty_with_next_id_one ... ok
+test snippet::tests::load_from_round_trip_with_camel_case_fields ... ok
+test snippet::tests::matches_query_checks_title_content_tags ... ok
+test snippet::tests::migrate_backfills_action_field ... ok
+test snippet::tests::sort_desc_updated_orders_newest_first ... ok
+test snippet::tests::workspace_filter_treats_global_as_visible_everywhere ... ok
+test snippet::tests::write_atomic_round_trips ... ok
+test window_snapshot::tests::ambiguous_safe_profile_ids_are_not_inferred ... ok
+test window_snapshot::tests::best_existing_profile_entry_uses_latest_non_empty_regular_window ... ok
+test window_snapshot::tests::bounds_tuple_rejects_missing_or_tiny_bounds ... ok
+test window_snapshot::tests::host_effort_updates_only_codex_presets_and_ignores_invalid_values ... ok
+test window_snapshot::tests::infers_profile_id_from_profile_window_id ... ok
+test window_snapshot::tests::latest_live_window_id_uses_most_recent_live_entry ... ok
+test window_snapshot::tests::latest_profile_workspace_value_uses_matching_recent_non_empty_window ... ok
+test window_snapshot::tests::legacy_workspace_text_roundtrips_and_reports_io_failure ... ok
+test window_snapshot::tests::move_workspace_between_entries_moves_workspace_and_terminals ... ok
+test window_snapshot::tests::normalize_window_entry_profile_ids_repairs_migrated_profile_mismatch ... ok
+test window_snapshot::tests::partial_runtime_meta_preserves_identity_and_explicit_reset_clears_it ... ok
+test window_snapshot::tests::phone_session_identity_and_permissions_survive_snapshot_restore ... ok
+test window_snapshot::tests::profile_snapshot_storage_preserves_migration_and_deduplication ... ok
+test window_snapshot::tests::profile_windows_dedupes_overlapping_terminal_snapshots ... ok
+test window_snapshot::tests::profile_windows_dedupes_overlapping_terminal_snapshots_by_recency ... ok
+test window_snapshot::tests::profile_windows_ignores_empty_snapshots ... ok
+test window_snapshot::tests::prune_overlapping_profile_window_entries_removes_stale_duplicates ... ok
+test window_snapshot::tests::registry_persistence_excludes_detached_windows ... ok
+test window_snapshot::tests::remove_profile_window_entries_keeps_other_profiles_and_detached_entries ... ok
+test window_snapshot::tests::remove_profile_window_entry_removes_one_regular_window ... ok
+test window_snapshot::tests::window_ids_are_profile_scoped ... ok
+test window_snapshot::tests::window_index_counts_only_live_profile_windows ... ok
+test window_snapshot::tests::workspace_snapshot_round_trips_shape ... ok
+test profile::tests::malformed_index_without_valid_backup_refuses_to_overwrite_with_default ... ok
+test profile::tests::unreadable_encrypted_remote_token_store_is_preserved_on_metadata_write ... ok
+test profile::tests::list_returns_single_default_entry_for_empty_dir ... ok
+test profile::tests::profile_index_create_rename_delete_round_trips ... ok
+test profile::tests::remote_tokens_are_stored_outside_index_and_rehydrated ... ok
+test profile::tests::load_profile_snapshot_at_can_activate_without_sidecar_profile_handler ... ok
+test profile::tests::cross_profile_collision_repair_preserves_first_profile_owner ... ok
+test profile::tests::concurrent_profile_updates_preserve_metadata_and_every_active_set_change ... ok
+test profile::tests::malformed_primary_recovers_from_last_valid_backup ... ok
+
+test result: ok. 73 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_filesystem-6be864c52e3b62c2)
+
+running 27 tests
+test tests::dir_name_validation_rejects_separators_and_dots ... ok
+test tests::ignored_names_are_filtered ... ok
+test tests::fs_watch_slots_enforce_the_limit_and_release_on_drop ... ok
+test tests::entry_sort_puts_directories_first ... ok
+test tests::mkdir_rejects_invalid_names ... ok
+test tests::parse_path_link_extracts_line_and_column ... ok
+test tests::quick_locations_impl_includes_home ... ok
+test tests::delete_path_only_targets_directories ... ok
+test tests::is_directory_distinguishes_files_from_directories ... ok
+test tests::rejects_nonexistent_paths ... ok
+test tests::reads_small_utf8_file ... ok
+test tests::sanitize_upload_name_strips_separators ... ok
+test tests::resolve_path_links_keeps_existing_text_files_only ... ok
+test tests::tilde_expansion_handles_root_and_subpath ... ok
+test tests::list_dirs_impl_filters_and_expands_home ... ok
+test tests::readdir_skips_ignored_subdirs ... ok
+test tests::upload_begin_in_dir_rejects_missing_destination ... ok
+test tests::upload_rejects_overflow_and_incomplete ... ok
+test tests::download_read_returns_chunks_until_eof ... ok
+test tests::upload_roundtrip_writes_file_to_tmp ... ok
+test tests::copy_into_dir_copies_and_dedupes_names ... ok
+test tests::rejects_files_above_size_cap ... ok
+test tests::search_respects_max_results_and_depth ... ok
+test tests::upload_begin_in_dir_lands_in_destination_with_unique_names ... ok
+test tests::transfers_resolve_directory_links_before_checking_sensitive_paths ... ok
+test tests::fs_watch_debounce_coalesces_an_event_burst ... ok
+test tests::fs_watch_publishes_legacy_event_through_injected_sink ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_git-ad899b0087d8b241)
+
+running 36 tests
+test git::tests::clamp_log_count_bounds ... ok
+test git::tests::build_diff_args_with_commit_and_path ... ok
+test git::tests::parse_github_https_url ... ok
+test git::tests::parse_diff_files_no_tab_fallback ... ok
+test git::tests::parse_diff_files_basic ... ok
+test git::tests::parse_github_ssh_url ... ok
+test git::tests::build_diff_args_default ... ok
+test git::tests::build_diff_args_working_keyword ... ok
+test git::tests::build_diff_files_args_variants ... ok
+test git::tests::build_diff_args_empty_commit_falls_back_to_head ... ok
+test git::tests::parse_github_url_rejects_non_github ... ok
+test git::tests::parse_log_handles_empty ... ok
+test git::tests::parse_log_handles_messages_with_delimiter ... ok
+test git::tests::parse_log_multiple_lines ... ok
+test git::tests::parse_status_empty_returns_empty ... ok
+test git::tests::parse_status_porcelain ... ok
+test worktree::tests::candidates_cover_the_npm_global_prefix_on_every_host ... ok
+test git::tests::parse_status_keeps_untracked_folder_files ... ok
+test worktree::tests::only_windows_candidates_carry_an_executable_extension ... ok
+test worktree::tests::candidates_cover_the_standalone_installer_home ... ok
+test git::tests::run_git_rejects_invalid_cwd ... ok
+test worktree::tests::pnpm_home_is_searched_first_on_every_host ... ok
+test worktree::tests::local_env_matcher_excludes_similarly_named_files ... ok
+test worktree::tests::runtime_dirs_never_shadow_the_system_node ... ok
+test worktree::tests::rehydrate_stores_worktree_info ... ok
+test worktree::tests::pnpm_path_prepends_resolved_pnpm_dir ... ok
+test worktree::tests::worktree_root_resolves_from_bat_worktree_path ... ok
+test worktree::tests::status_unknown_session_returns_null ... ok
+test worktree::tests::candidates_follow_node_for_version_managers ... ok
+test worktree::tests::pnpm_install_dirs_include_nested_lockfiles ... ok
+test worktree::tests::pnpm_install_dirs_skip_generated_cache_dirs ... ok
+test worktree::tests::ensure_rehydrates_existing_requested_worktree ... ok
+test worktree::tests::ensure_infers_existing_worktree_cwd ... ok
+test worktree::tests::resolved_pnpm_binary_actually_runs ... ok
+test worktree::tests::worktree_copies_local_env_files_without_overwriting_them ... ok
+test worktree::tests::status_does_not_mark_unmodified_fork_as_merged ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.98s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_host_support-87b5aab43559d0c2)
+
+running 24 tests
+test linux_wayland::tests::appimage_detection_requires_a_nonempty_marker ... ok
+test linux_wayland::tests::compose_is_noop_when_already_present ... ok
+test linux_wayland::tests::parse_ldconfig_handles_no_match ... ok
+test linux_wayland::tests::parse_ldconfig_matches_soname_token_not_substring ... ok
+test linux_wayland::tests::pick_falls_back_when_ldconfig_absent ... ok
+test linux_wayland::tests::parse_ldconfig_extracts_resolved_paths ... ok
+test linux_wayland::tests::compose_prepends_when_absent ... ok
+test linux_wayland::tests::pick_prefers_ldconfig_outside_appdir ... ok
+test electron_safe_storage::tests::windows_v10_aes_gcm_round_trips ... ok
+test linux_wayland::tests::pick_rejects_bundled_copy_inside_appdir ... ok
+test linux_wayland::tests::pick_returns_none_when_nothing_exists ... ok
+test linux_wayland::tests::pick_treats_sibling_prefix_dir_as_outside_appdir ... ok
+test log_file::tests::previous_log_path_inserts_prev_before_log_extension ... ok
+test network_addresses::tests::concrete_tailscale_host_is_marked_tailscale ... ok
+test network_addresses::tests::loopback_bound_host_only_advertises_loopback ... ok
+test electron_safe_storage::tests::reads_plaintext_secret_envelope ... ok
+test log_file::tests::appends_log_lines ... ok
+test path_guard::tests::empty_paths_are_sensitive ... ok
+test path_guard::tests::directory_containment_matches ... ok
+test path_guard::tests::explicit_system_files_blocked ... ok
+test path_guard::tests::unrelated_paths_are_not_sensitive ... ok
+test log_file::tests::rotates_oversized_log_before_append ... ok
+test log_file::tests::queued_lines_reach_disk_in_order ... ok
+test electron_safe_storage::tests::macos_v10_aes_cbc_round_trips ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_pty-891a47f4a8e54470)
+
+running 34 tests
+test pty::tests::ids_must_be_non_empty_and_non_control ... ok
+test pty::tests::history_file_name_hashes_id_without_key ... ok
+test pty::tests::history_file_name_prefers_sanitized_history_key ... ok
+test pty::tests::select_shell_auto_falls_back_per_platform ... ok
+test pty::tests::desktop_resize_while_starting_is_stashed_then_applied_on_start ... ok
+test pty::tests::injected_events_preserve_owner_payload_and_shared_worker_buffer ... ok
+test pty::tests::select_shell_uses_explicit_option_when_provided ... ok
+test pty::tests::stale_generation_cannot_append_to_or_remove_replacement ... ok
+test pty::tests::start_reservation_is_atomic_and_released_on_drop ... ok
+test pty::tests::taking_session_releases_registry_lock_before_resource_drop ... ok
+test pty::tests::utf8_chunk_decoder_flushes_pending_tail_on_eof ... ok
+test pty::tests::utf8_chunk_decoder_replaces_genuinely_invalid_byte ... ok
+test pty::tests::utf8_chunk_decoder_stitches_four_byte_emoji_split_2_2 ... ok
+test pty::tests::utf8_chunk_decoder_stitches_mixed_ascii_and_split_codepoint ... ok
+test pty::tests::utf8_chunk_decoder_stitches_three_byte_codepoint_split_1_2 ... ok
+test pty::tests::utf8_chunk_decoder_stitches_three_byte_codepoint_split_2_1 ... ok
+test pty::tests::viewport_size_rejects_zero_dimensions ... ok
+test pty::tests::viewport_state_defaults_to_desktop_layout ... ok
+test pty::tests::worker_output_batches_more_aggressively_than_interactive_output ... ok
+test pty::tests::worker_pty_id_parts_are_detected ... ok
+test worker_buffer::tests::append_then_read_round_trips ... ok
+test worker_buffer::tests::clear_removes_panel ... ok
+test worker_buffer::tests::empty_panel_id_rejected ... ok
+test worker_buffer::tests::init_preserves_existing_buffer ... ok
+test worker_buffer::tests::launch_command_uses_posix_exec_wrapper ... ok
+test worker_buffer::tests::launch_command_uses_powershell_exit_code_wrapper ... ok
+test worker_buffer::tests::parse_procfile_content_matches_renderer_rules ... ok
+test worker_buffer::tests::worker_pty_id_matches_renderer_convention ... ok
+test worker_buffer::tests::cap_trims_to_first_newline_after_excess ... ok
+test pty::tests::zsh_wrapper_files_match_electron_shape ... ok
+test pty::tests::build_command_uses_direct_program_when_provided ... ok
+test pty::tests::build_command_disables_powershell_update_notifications_before_spawn ... ok
+test pty::tests::custom_env_can_override_terminal_env ... ok
+test pty::tests::build_command_uses_login_shell_on_unix ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_remote_protocol-70581ac03e11e322)
+
+running 45 tests
+test remote_core::tests::maps_app_version_without_params ... ok
+test remote_core::tests::account_changes_reach_remote_clients ... ok
+test remote_core::tests::agent_channels_alias_existing_claude_runtime_channels ... ok
+test remote_core::tests::catalog_reads_carry_the_agent_preset ... ok
+test remote_core::tests::latency_sample_pull_maps_its_positional_range_onto_named_params ... ok
+test remote_core::tests::command_pushes_reach_remote_clients_intact ... ok
+test remote_core::tests::a_new_profile_field_is_absent_until_it_is_added_deliberately ... ok
+test remote_core::tests::client_resume_history_cursor_is_additive ... ok
+test remote_core::tests::maps_legacy_event_args_to_named_params ... ok
+test remote_core::tests::maps_legacy_claude_metadata_args_to_named_params ... ok
+test remote_core::tests::maps_legacy_worker_args_to_named_params ... ok
+test remote_core::tests::maps_legacy_pty_args_to_named_params ... ok
+test remote_core::tests::maps_legacy_claude_args_to_named_params ... ok
+test remote_core::tests::maps_legacy_workspace_args_to_named_params ... ok
+test remote_core::tests::maps_named_events_to_legacy_args ... ok
+test remote_core::tests::maps_remote_login_ids_without_breaking_legacy_calls ... ok
+test remote_core::tests::negotiates_compression_by_explicit_opt_in ... ok
+test remote_core::tests::negotiates_protocols_with_legacy_default ... ok
+test remote_core::tests::normalizes_remote_invoke_into_host_dispatch_request ... ok
+test remote_core::tests::notification_updates_reach_remote_clients ... ok
+test remote_core::tests::pre_relay_frames_read_as_never_relayed ... ok
+test remote_core::tests::only_profile_events_are_rewritten ... ok
+test remote_core::tests::quick_open_channels_keep_remote_search_and_image_params ... ok
+test remote_core::tests::profile_credentials_do_not_reach_a_remote_client ... ok
+test remote_core::tests::relay_bounds_a_self_connected_host_to_one_extra_pass ... ok
+test remote_core::tests::relay_breaks_the_two_desktop_ring ... ok
+test remote_core::tests::relay_cycle_check_survives_a_recased_identity ... ok
+test remote_core::tests::relay_fails_closed_on_anything_it_cannot_trust ... ok
+test remote_core::tests::relay_refuses_to_revisit_a_host_already_in_the_path ... ok
+test remote_core::tests::relay_stamps_the_first_hop_and_preserves_the_frame ... ok
+test remote_core::tests::remote_frame_encoding_uses_text_when_uncompressed ... ok
+test remote_core::tests::runtime_channels_keep_legacy_params_and_changed_events ... ok
+test remote_core::tests::sanitized_profiles_still_carry_what_a_client_renders ... ok
+test remote_core::tests::usage_broadcast_reaches_remote_clients ... ok
+test remote_core::tests::usage_snapshot_pull_is_reachable_under_both_channel_names ... ok
+test remote_core::tests::the_legacy_v1_args_carry_the_sanitized_payload_too ... ok
+test remote_core::tests::v2_uses_named_params_when_present ... ok
+test remote_core::tests::remote_frame_encoding_uses_gzip_binary_when_enabled ... ok
+test session_replay::tests::replays_in_order_without_crossing_sessions ... ok
+test session_replay::tests::evicted_session_id_gets_a_new_epoch_even_if_sequence_matches ... ok
+test session_replay::tests::session_and_event_memory_are_bounded ... ok
+test remote_core::tests::compressed_frame_limit_applies_to_inflated_bytes ... ok
+test session_replay::tests::expiry_restart_and_oversized_history_require_snapshot ... ok
+test remote_core::response_budget_tests::oversized_invoke_response_is_request_scoped ... ok
+test session_replay::tests::pagination_and_memory_eviction_never_silently_skip_text ... ok
+
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/bat_runtime-9ded75bbdb66b0fe)
+
+running 4 tests
+test runtime_install::tests::tar_entries_under_extracts_the_vendor_tree_with_modes ... ok
+test runtime_install::tests::tar_entries_under_rejects_path_traversal ... ok
+test runtime_catalog::tests::embedded_catalog_parses_and_covers_all_platforms ... ok
+test runtime_install::tests::prune_stale_runtime_versions_keeps_only_the_pinned_dir ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/better_agent_terminal_lib-9dafcda6ad21a9b1)
+
+running 311 tests
+test claude_usage::tests::explicit_unknown_codex_window_clears_named_windows ... ok
+test claude_usage::tests::normalizes_codex_updated_notification_and_bare_snapshot ... ok
+test claude_usage::tests::codex_read_prefers_general_bucket_from_limit_map ... ok
+test claude_usage::tests::classifies_codex_weekly_only_primary_by_duration ... ok
+test claude_usage::tests::codex_schema_drift_degrades_to_none ... ok
+test claude_usage::tests::normalizes_codex_read_response ... ok
+test claude_usage::tests::classifies_codex_windows_independently_of_slot_and_case ... ok
+test app_data::tests::selects_tauri_default_when_electron_user_data_dir_is_missing ... ok
+test claude_usage::tests::normalizes_live_endpoint_shape ... ok
+test claude_usage::tests::schema_drift_degrades_to_none ... ok
+test app_data::tests::selects_existing_electron_user_data_dir ... ok
+test claude_usage::tests::reserve_updates_do_not_overwrite_codex_weekly_quota ... ok
+test claude_usage::tests::tolerates_partial_windows ... ok
+test claude_usage::tests::sparse_codex_updates_preserve_unmentioned_windows ... ok
+test codex_app_server::tests::app_server_sandbox_uses_protocol_values ... ok
+test codex_app_server::tests::bounded_command_output_keeps_small_output_verbatim ... ok
+test app_data::tests::desktop_instance_scope_is_stable_and_separates_data_directories ... ok
+test codex_app_server::tests::bounded_command_output_single_huge_delta_keeps_only_the_end ... ok
+test codex_app_server::tests::bounded_command_output_from_text_bounds_completed_results ... ok
+test codex_app_server::tests::codex_completed_reasoning_falls_back_to_streamed_summary ... ok
+test codex_app_server::tests::codex_completed_reasoning_becomes_a_timeline_message ... ok
+test codex_app_server::tests::codex_completed_web_search_result_normalizes_status_and_input ... ok
+test codex_app_server::tests::bounded_command_output_never_splits_a_multibyte_char ... ok
+test codex_app_server::tests::codex_effort_normalization_preserves_all_supported_tiers ... ok
+test codex_app_server::tests::codex_augmented_path_prepends_runtime_tools ... ok
+test codex_app_server::tests::codex_fast_tier_requires_per_turn_opt_in_and_threads_start_standard ... ok
+test codex_app_server::tests::codex_history_loader_keeps_matching_text_across_turn_contexts ... ok
+test codex_app_server::tests::codex_history_loader_keeps_older_patch_without_changes ... ok
+test codex_app_server::tests::codex_context_usage_uses_app_server_usage_shape ... ok
+test codex_app_server::tests::codex_history_loader_normalizes_web_search_end_input ... ok
+test codex_app_server::tests::codex_history_loader_filters_injected_context_per_content_block ... ok
+test codex_app_server::tests::codex_history_loader_pairs_formats_without_losing_repeated_messages ... ok
+test codex_app_server::tests::codex_history_loader_pairs_user_prompt_with_image_attachment_labels ... ok
+test codex_app_server::tests::codex_history_loader_reads_user_and_assistant_messages ... ok
+test codex_app_server::tests::codex_history_loader_preserves_reasoning_around_tools ... ok
+test codex_app_server::tests::codex_history_loader_recovers_generated_image ... ok
+test codex_app_server::tests::codex_history_loader_restores_context_transfer_and_response_messages ... ok
+test codex_app_server::tests::codex_history_loader_restores_response_only_conversation_in_order ... ok
+test codex_app_server::tests::codex_history_timestamp_parser_handles_fractional_and_offsets ... ok
+test codex_app_server::tests::codex_image_generation_result_reads_live_and_replay_spellings ... ok
+test codex_app_server::tests::codex_image_view_result_reads_the_viewed_path ... ok
+test codex_app_server::tests::codex_interrupt_error_detects_no_active_turn ... ok
+test codex_app_server::tests::codex_history_loader_reads_tool_calls ... ok
+test codex_app_server::tests::codex_interrupt_error_extracts_found_active_turn ... ok
+test codex_app_server::tests::codex_item_id_falls_back_to_call_id ... ok
+test codex_app_server::tests::codex_metadata_includes_context_window ... ok
+test codex_app_server::tests::codex_model_selection_splits_context_window_preset ... ok
+test codex_app_server::tests::codex_only_replaces_an_unpersisted_thread_when_no_rollout_exists ... ok
+test codex_app_server::tests::codex_reasoning_text_prefers_summary ... ok
+test codex_app_server::tests::codex_home_write_probe_rejects_a_file_path ... ok
+test codex_app_server::tests::codex_reasoning_text_reads_thread_item_content_fallback ... ok
+test codex_app_server::tests::codex_home_write_probe_accepts_a_writable_directory ... ok
+test codex_app_server::tests::binary_change_recycles_connection_without_holding_the_lock ... ok
+test codex_app_server::tests::auth_mismatch_recycles_connection_without_holding_the_lock ... ok
+test codex_app_server::tests::codex_runtime_status_clear_reports_only_when_status_was_set ... ok
+test codex_app_server::tests::auth_mismatch_is_ignored_outside_unified_mode ... ok
+test codex_app_server::tests::codex_thread_not_found_detector_matches_protocol_errors ... ok
+test codex_app_server::tests::codex_session_state_reports_the_approval_it_is_blocked_on ... ok
+test codex_app_server::tests::codex_terminal_output_sanitizer_removes_control_codes ... ok
+test codex_app_server::tests::codex_thread_resume_params_preserve_runtime_options ... ok
+test codex_app_server::tests::codex_thread_params_translate_context_window_preset_to_config_override ... ok
+test codex_app_server::tests::codex_turn_input_uses_protocol_url_field_for_remote_images ... ok
+test codex_app_server::tests::codex_web_search_input_falls_back_to_query_list ... ok
+test codex_app_server::tests::codex_turn_start_params_request_reasoning_summary ... ok
+test codex_app_server::tests::codex_turn_start_sandbox_policy_uses_tagged_protocol_values ... ok
+test codex_app_server::tests::codex_web_search_input_reads_nested_action_query ... ok
+test codex_app_server::tests::codex_web_search_input_reads_open_page_url ... ok
+test codex_app_server::tests::codex_worktree_preset_routes_to_rust_runtime ... ok
+test codex_app_server::tests::codex_worktree_uses_worktree_path_as_effective_cwd ... ok
+test codex_app_server::tests::codex_turn_input_converts_data_url_images_to_local_image_items ... ok
+test codex_app_server::tests::context_transfer_item_is_marked_assistant_history ... ok
+test codex_app_server::tests::codex_path_dir_detects_packaged_runtime_tools ... ok
+test codex_app_server::tests::device_code_pattern_is_strict ... ok
+test codex_app_server::tests::device_login_parser_reads_structured_app_server_response ... ok
+test codex_app_server::tests::device_login_errors_redact_urls_and_codes ... ok
+test codex_app_server::tests::file_change_approval_reuses_started_item_changes ... ok
+test codex_app_server::tests::file_change_input_normalizes_app_server_changes ... ok
+test codex_app_server::tests::idle_connection_reaper_never_interrupts_live_work ... ok
+test codex_app_server::tests::codex_path_dir_detects_package_layout_runtime_tools ... ok
+test codex_app_server::tests::local_turn_state_distinguishes_pending_started_and_finished_turns ... ok
+test codex_app_server::tests::quiet_codex_notifications_skip_the_unhandled_log ... ok
+test codex_app_server::tests::missing_connection_reports_missing ... ok
+test codex_app_server::tests::reasoning_part_separator_only_between_parts ... ok
+test codex_app_server::tests::retryable_error_preserves_the_active_turn ... ok
+test codex_app_server::tests::session_reload_interrupts_tools_and_preserves_partial_transcript_and_settings ... ok
+test codex_app_server::tests::session_reload_never_replaces_a_failed_persisted_conversation ... ok
+test codex_app_server::tests::codex_path_dir_detects_vendor_runtime_tools ... ok
+test codex_app_server::tests::session_reload_preserves_identity_and_initializes_without_inference ... ok
+test codex_app_server::tests::codex_session_log_prefers_session_meta_over_path_match ... ok
+test codex_app_server::tests::stale_turn_warning_is_aggregated_per_turn ... ok
+test codex_app_server::tests::turn_start_response_only_applies_to_the_matching_live_local_turn ... ok
+test codex_app_server::tests::supported_models_returns_codex_models_not_claude_models ... ok
+test codex_auth::tests::env_key_counts_as_configured ... ok
+test commands::agent::tests::preset_list_matches_supported_runtime_ids ... ok
+test commands::agent::tests::preset_metadata_contains_names_for_supported_ids ... ok
+test commands::agent::tests::claude_cli_agent_preset_metadata_present_in_debug ... ok
+test commands::agent::tests::supported_session_types_hide_debug_only_presets_without_debug ... ok
+test commands::app::tests::active_profiles_restore_skips_current_and_duplicates ... ok
+test commands::app::tests::active_profiles_restore_skips_remote_profiles_without_connection_info ... ok
+test commands::app::tests::badge_count_value_clears_non_positive_counts ... ok
+test commands::app::tests::dock_badge_adds_unread_completions_to_pending_actions ... ok
+test commands::app::tests::open_new_instance_serializes_camel_case ... ok
+test commands::app::tests::parse_launch_profile_supports_equals_and_split_args ... ok
+test commands::app::tests::next_window_label_wraps_and_defaults_to_first_label ... ok
+test commands::app::tests::concurrent_window_build_requests_reserve_the_label_once ... ok
+test commands::app::tests::parse_profile_window_close_action_accepts_expected_values ... ok
+test commands::app::tests::queued_window_can_be_retried_after_build_or_schedule_failure ... ok
+test commands::app::tests::profile_open_reuses_a_queued_window_before_webview_creation ... ok
+test commands::app::tests::profile_window_close_request_serializes_camel_case ... ok
+test commands::app::tests::renderer_url_uses_app_url_for_dynamic_windows ... ok
+test codex_auth::tests::legacy_file_key_counts_as_configured ... ok
+test commands::app::tests::system_version_string_is_well_formed_on_windows ... ok
+test codex_auth::tests::codex_oauth_token_counts_as_configured ... ok
+test commands::app::tests::tauri_log_line_has_tauri_prefix ... ok
+test commands::claude::tests::account_info_from_auth_status_keeps_public_metadata ... ok
+test commands::claude::tests::archive_helpers_reject_invalid_input_without_side_effects ... ok
+test commands::claude::tests::auth_status_parser_returns_null_on_invalid_json ... ok
+test commands::claude::tests::claude_cli_hook_command_handles_verbatim_windows_node_path ... ok
+test commands::claude::tests::claude_cli_hook_command_uses_bash_mounts_for_windows_node ... ok
+test commands::claude::tests::claude_builtin_models_include_sources_and_current_defaults ... ok
+test codex_app_server::tests::matching_binary_and_auth_reuse_the_connection ... ok
+test commands::claude::tests::claude_cli_managed_path_matches_runtime_setup_layout ... ok
+test codex_app_server::tests::bounded_command_output_keeps_head_and_latest_tail ... ok
+test commands::claude::tests::claude_cli_path_search_honors_windows_pathext ... ok
+test commands::claude::tests::is_trusted_claude_login_url_rejects_untrusted_hosts ... ok
+test codex_app_server::tests::stale_binary_is_reused_while_a_turn_is_in_flight ... ok
+test commands::claude::tests::claude_cli_session_selection_prefers_latest_terminal_event ... ok
+test commands::claude::tests::claude_cli_session_selection_uses_state_then_workspace_then_new ... ok
+test commands::claude::tests::enable_all_project_mcp_preserves_existing_settings ... ok
+test commands::claude::tests::list_claude_sessions_reads_project_jsonl_previews ... ok
+test commands::claude::tests::claude_cli_resolves_bundled_sdk_binary_in_base ... ok
+test commands::claude::tests::normalize_session_hint_text_skips_the_compaction_summary ... ok
+test commands::claude::tests::notification_context_usage_matches_sidecar_cached_shape ... ok
+test commands::claude::tests::mcp_status_detects_project_approval_sources ... ok
+test commands::claude::tests::notification_context_usage_returns_none_without_tokens ... ok
+test commands::claude::tests::notification_session_meta_matches_sidecar_shape_defaults ... ok
+test commands::claude::tests::notification_session_state_matches_sidecar_shape_with_cached_flags ... ok
+test commands::claude::tests::rate_limit_resume_requires_a_live_idle_session_without_pending_input ... ok
+test commands::claude::tests::archive_helpers_tail_page_and_clear_messages ... ok
+test commands::claude::tests::notification_session_meta_prefers_latest_status_meta ... ok
+test commands::claude::tests::session_hint_text_drops_harness_task_notifications ... ok
+test codex_app_server::tests::session_reload_terminates_target_process_and_rejects_stale_runtime_events ... ok
+test commands::claude::tests::shell_quote_preserves_windows_paths_and_quotes ... ok
+test commands::claude::tests::supported_commands_native_reads_project_commands ... ignored, environment-sensitive: supported_commands_native also includes global ~/.claude/commands
+test commands::claude::tests::uuid_generation_produces_v4_shape ... ok
+test commands::claude::tests::validate_local_session_cwd_passes_for_existing_directory ... ok
+test commands::claude::tests::validate_local_session_cwd_passes_when_cwd_missing_or_empty ... ok
+test commands::claude::tests::scan_skills_dir_reads_skill_frontmatter ... ok
+test commands::claude::tests::list_codex_sessions_reads_nested_session_meta_and_preview ... ok
+test commands::claude::tests::supported_agents_native_reads_frontmatter ... FAILED
+test commands::claude::tests::windows_verbatim_paths_are_normalized_for_bash ... ok
+test commands::claude::tests::scan_commands_dir_reads_markdown_commands ... ok
+test commands::claude::tests::worktree_git_root_resolves_bat_worktree_parent ... ok
+test commands::claude::tests::worktree_status_returns_none_without_registered_worktree ... ok
+test commands::clipboard::tests::command_error_serializes_message ... ok
+test commands::clipboard::tests::rgba_png_writer_rejects_mismatched_dimensions ... ok
+test commands::clipboard::tests::temp_png_path_uses_electron_compatible_prefix ... ok
+test commands::debug::tests::log_line_has_renderer_prefix ... ok
+test commands::claude::tests::native_archive_serializes_replays_and_invalidates_external_writes ... ok
+test commands::debug::tests::logs_dir_lives_under_app_data_logs ... ok
+test commands::debug::tests::non_strings_serialize_as_json_text ... ok
+test commands::debug::tests::renderer_diagnostics_redact_connection_credentials ... ok
+test commands::debug::tests::strings_pass_through_untouched ... ok
+test commands::dialog::tests::paths_to_strings_filters_invalid_entries ... ok
+test commands::dialog::tests::defaults_title_to_confirm ... ok
+test commands::github::tests::cli_status_serializes_camel_case ... ok
+test commands::github::tests::json_or_error_parses_valid_json ... ok
+test commands::github::tests::json_or_error_wraps_command_error ... ok
+test commands::clipboard::tests::rgba_png_writer_creates_png_file ... ok
+test commands::github::tests::json_or_error_wraps_invalid_json ... ok
+test commands::claude::tests::scan_skills_native_project_commands_take_precedence ... ok
+test commands::image::tests::data_url_decoder_rejects_non_image_or_malformed_payloads ... ok
+test commands::image::tests::data_url_decoder_accepts_image_base64_and_strips_newlines ... ok
+test commands::image::tests::mime_lookup_handles_common_extensions ... ok
+test commands::github::tests::run_gh_rejects_missing_cwd ... ok
+test commands::image::tests::save_data_url_default_name_matches_electron_sanitization ... ok
+test commands::notification::tests::add_dedupes_by_workspace_key ... ok
+test commands::notification::tests::add_keeps_sibling_workspaces_sharing_a_cwd ... ok
+test commands::image::tests::small_png_round_trips_to_data_url ... ok
+test commands::notification::tests::agent_activity_does_not_count_session_creation_or_user_input_as_output ... ok
+test commands::notification::tests::agent_activity_never_overrides_current_runtime_with_old_events ... ok
+test commands::notification::tests::agent_activity_tracks_output_not_polls_or_status_and_replays_original_time ... ok
+test commands::notification::tests::agent_kind_maps_codex_and_claude_presets ... ok
+test commands::notification::tests::agent_session_owner_blocks_cross_window_and_cross_profile_collisions ... ok
+test commands::notification::tests::apply_worktree_payload_sets_and_clears_session_worktree ... ok
+test commands::notification::tests::clear_returns_false_when_already_empty ... ok
+test commands::notification::tests::completion_toast_body_preserves_unicode_and_bounds_long_results ... ok
+test commands::notification::tests::default_auto_continue_matches_electron_shape ... ok
+test commands::notification::tests::completion_toast_uses_settings_and_focus_at_completion ... ok
+test commands::notification::tests::dock_badge_counts_unread_agent_entries_only ... ok
+test commands::notification::tests::effective_notification_cwd_prefers_worktree_path ... ok
+test commands::notification::tests::entry_serializes_camel_case ... ok
+test commands::notification::tests::entry_dedup_key_prefers_workspace_id ... ok
+test commands::notification::tests::entry_serializes_workspace_id_when_present ... ok
+test commands::notification::tests::focus_latest_unread_skips_read_and_windowless ... ok
+test commands::notification::tests::fresh_state_is_empty ... ok
+test commands::notification::tests::mark_all_read_returns_true_only_when_anything_changed ... ok
+test commands::notification::tests::mark_read_only_returns_true_when_changed ... ok
+test commands::notification::tests::mark_window_read_only_marks_current_window ... ok
+test commands::notification::tests::normalize_workspace_key_matches_electron ... ok
+test commands::notification::tests::string_option_trims_empty_values ... ok
+test commands::notification::tests::native_notification_marker_is_additive_and_survives_broadcast ... ok
+test commands::notification::tests::remote_client_entries_dedup_per_label_not_cwd ... ok
+test commands::notification::tests::workspace_name_uses_last_path_component ... ok
+test commands::notification::tests::add_caps_at_max_entries ... ok
+test commands::remote::tests::parse_remote_auto_start_settings_defaults_invalid_bind_interface ... ok
+test commands::remote::tests::parse_remote_auto_start_settings_is_lenient ... ok
+test commands::remote::tests::parse_remote_auto_start_settings_reads_electron_shape ... ok
+test commands::remote_tunnel::tests::closing_desktop_window_keeps_mobile_owned_tunnel_alive ... ok
+test commands::remote_tunnel::tests::closing_one_phone_never_releases_other_phone_or_desktop_owners ... ok
+test commands::remote_tunnel::tests::forward_args_bind_loopback_only_and_never_prompt ... ok
+test commands::remote_tunnel::tests::ssh_target_drops_leading_ssh_word ... ok
+test commands::remote_tunnel::tests::tunnel_key_prefers_profile_id ... ok
+test commands::runtime::tests::runtime_item_status_serializes_catalog_pin_fields ... ok
+test commands::runtime::tests::runtime_key_matches_setup_layout_on_supported_platforms ... ok
+test commands::remote_tunnel::tests::free_port_is_not_listening_after_release ... ok
+test commands::runtime::tests::runtime_manifest_clear_is_scoped_or_global ... ok
+test commands::runtime::tests::runtime_manifest_merge_preserves_other_tools ... ok
+test commands::shell::tests::empty_paths_are_rejected ... ok
+test commands::runtime::tests::sha512_sri_accepts_catalog_integrity ... ok
+test commands::shell::tests::file_urls_are_rejected ... ok
+test commands::update::tests::app_version_is_non_empty ... ok
+test commands::update::tests::compare_versions_matches_sidecar_semantics ... ok
+test commands::update::tests::fallback_keeps_renderer_shape ... ok
+test commands::update::tests::updater_manifest_keeps_channel_and_bundle_mode_separate ... ok
+test commands::workspace::tests::query_component_encoder_percent_encodes_unsafe_bytes ... ok
+test commands::workspace::tests::workspace_path_uses_workspaces_json_filename ... ok
+test connection_diagnostics::tests::default_banner_hides_raw_and_encoded_token_for_terminal_and_journal ... ok
+test commands::image::tests::images_above_size_cap_are_refused ... ok
+test commands::update::tests::missing_packaged_runtime_marks_lightweight_bundle ... ok
+test headless_tests::encode_query_component_percent_encodes_fingerprint_colons ... ok
+test connection_diagnostics::tests::full_link_requires_both_explicit_opt_in_and_terminal_stdout ... ok
+test connection_diagnostics::tests::redacts_urls_and_credential_fields_in_errors_without_losing_context ... ok
+test commands::update::tests::packaged_node_runtime_marks_all_in_one_bundle ... ok
+test headless_tests::parse_headless_args_defaults_data_dir_to_history_path ... ok
+test headless_tests::parse_headless_args_accepts_stable_flags ... ok
+test commands::update::tests::packaged_marker_takes_priority_over_leftover_runtime_files ... ok
+test headless_tests::parse_headless_args_keeps_last_token_source_compatibility ... ok
+test headless_tests::parse_headless_args_rejects_invalid_bind ... ok
+test commands::shell::tests::reveal_target_falls_back_to_the_nearest_existing_ancestor ... ok
+test panic_log::tests::extracts_common_panic_payloads ... ok
+test panic_log::tests::panic_log_fields_stay_on_one_line ... ok
+test profile_context::tests::context_ids_are_connection_owned ... ok
+test headless_tests::parse_headless_args_reads_token_file_without_legacy_warning ... ok
+test profile_context::tests::direct_profile_does_not_require_a_tunnel_manager ... ok
+test host_context::tests::app_version_matches_tauri_config ... ok
+test profile_context::tests::downstream_catalog_never_replaces_entry_catalog ... ok
+test profile_context::tests::downstream_profile_updates_refresh_the_view_without_replacing_the_catalog ... ok
+test profile_context::tests::failed_tunnel_never_falls_back_to_entry_host_loopback ... ok
+test profile_context::tests::only_subscribed_resources_are_delivered ... ok
+test profile_context::tests::replay_frames_are_opt_in_and_isolated_from_legacy_clients ... ok
+test profile_context::tests::ssh_profile_dials_forwarded_port_not_remote_loopback ... ok
+test profile_context::tests::workspace_events_are_filtered_and_alias_is_restored ... ok
+test profile_context::tests::ssh_edits_invalidate_context_and_mobile_cache_identity ... ok
+test rate_limit_resume::tests::rate_limit_resume_deduplicates_and_replaces_waits ... ok
+test rate_limit_resume::tests::rate_limit_resume_claude_error_reply_can_end_as_success ... ok
+test rate_limit_resume::tests::rate_limit_resume_codex_uses_exhausted_usage_windows ... ok
+test rate_limit_resume::tests::rate_limit_resume_late_recovery_cancels_an_existing_timer ... ok
+test rate_limit_resume::tests::rate_limit_resume_ignores_non_blocking_weekly_event ... ok
+test rate_limit_resume::tests::rate_limit_resume_recovered_turn_does_not_resume_again ... ok
+test rate_limit_resume::tests::rate_limit_resume_missing_reset_never_guesses_five_hours ... ok
+test rate_limit_resume::tests::rate_limit_resume_stop_manual_message_and_disable_cancel_waits ... ok
+test rate_limit_resume::tests::rate_limit_resume_warnings_and_generic_errors_do_not_trigger ... ok
+test rate_limit_resume::tests::rate_limit_resume_waits_for_end_and_reported_reset ... ok
+test remote_client::tests::dialling_a_different_host_is_allowed ... ok
+test remote_client::tests::connection_key_is_stable_and_token_safe ... ok
+test remote_client::tests::dialling_this_hosts_own_server_is_refused ... ok
+test remote_client::tests::host_management_channels_bypass_profile_contexts ... ok
+test remote_client::tests::concurrent_dials_start_only_one_pooled_event_loop ... ok
+test remote_client::tests::invoke_without_binding_fails_closed ... ok
+test rate_limit_resume::tests::rate_limit_resume_policy_is_strictly_opt_in ... ok
+test remote_client::tests::normalizes_fingerprint_like_node_client ... ok
+test remote_client::tests::redial_replaces_a_dead_connection_but_reuses_a_live_one ... ok
+test remote_client::tests::resource_events_follow_the_window_that_invoked_them ... ok
+test remote_client::tests::tags_remote_profile_changed_payloads ... ok
+test remote_client::tests::last_referrer_release_tears_down_shared_connection ... ok
+test remote_client::tests::tags_remote_workspace_reload_payloads ... ok
+test remote_client::tests::resume_timeout_expires_only_its_pending_request ... ok
+test remote_client::tests::chained_profiles_ride_a_host_profile_context ... ok
+test remote_client::tests::tcp_connect_with_timeout_rejects_expired_deadline ... ok
+test remote_client::tests::validates_remote_connection_fields ... ok
+test remote_server::tests::a_full_outbound_queue_revokes_the_slow_client ... ok
+test remote_server::tests::a_host_with_no_server_running_claims_no_identity ... ok
+test remote_server::tests::advertises_structured_remote_auth_capabilities ... ok
+test remote_server::tests::channel_to_sidecar_method_matches_js_bridge ... ok
+test remote_server::tests::claude_remote_login_claim_blocks_competing_auth_mutations ... ok
+test remote_server::tests::client_already_recorded_matches_live_and_recent ... ok
+test remote_server::tests::a_profile_changed_frame_leaves_the_host_without_credentials ... ok
+test remote_server::tests::remote_event_buffer_keys_tool_results_by_session_and_tool_id ... ok
+test remote_client::tests::tcp_connect_with_timeout_reaches_available_listener ... ok
+test remote_server::tests::loads_persisted_token_from_node_compatible_plaintext_envelope ... ok
+test remote_server::tests::migrates_legacy_plaintext_server_token ... ok
+test remote_server::tests::remote_event_buffer_merges_stream_text_and_thinking ... ok
+test remote_server::tests::resource_slots_enforce_the_limit_and_release_on_drop ... ok
+test remote_server::tests::websocket_accept_key_parses_node_ws_upgrade_request ... ok
+test remote_server::tests::token_and_fingerprint_shapes_match_remote_contract ... ok
+test remote_server::tests::websocket_accept_key_rejects_invalid_key ... ok
+test remote_server::tests::websocket_accept_key_rejects_plain_http_request ... ok
+test remote_server::tests::ensure_certificate_reuses_node_compatible_plaintext_envelope ... ok
+test remote_tool_preview::tests::history_and_tool_use_preserve_small_values_and_utf8 ... ok
+test remote_tool_preview::tests::mobile_or_explicit_opt_in_only ... ok
+test remote_tool_preview::tests::ordinary_chat_file_reads_and_approvals_are_not_truncated ... ok
+test window_registry::runtime_meta_tests::stale_workspace_save_retains_the_host_thread_and_scopes_for_its_profile ... ok
+test remote_tool_preview::tests::total_detail_budget_handles_many_large_fields ... ok
+test remote_tool_preview::tests::live_and_replayed_results_are_bounded_with_legacy_args ... ok
+test remote_tool_preview::tests::large_snapshot_retains_every_row_and_source ... ok
+test commands::claude::tests::validate_local_session_cwd_rejects_non_existent_directory ... ok
+test commands::claude::tests::archive_prompt_metadata_does_not_return_message_bodies ... ok
+test commands::claude::tests::native_archive_dedupes_ids_evicted_from_its_cache ... ok
+test remote_server::tests::login_deadline_bounds_partial_reads_and_can_be_cleared_after_auth ... ok
+test commands::claude::tests::native_archive_pages_stay_bounded_without_skipping_rows ... ok
+
+failures:
+
+---- commands::claude::tests::supported_agents_native_reads_frontmatter stdout ----
+
+thread 'commands::claude::tests::supported_agents_native_reads_frontmatter' (15403885) panicked at src/commands/claude.rs:6699:9:
+assertion `left == right` failed
+  left: 4
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    commands::claude::tests::supported_agents_native_reads_frontmatter
+
+test result: FAILED. 309 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.32s
+
+error: test failed, to rerun pass `-p better-agent-terminal --lib`
+ ELIFECYCLE  Command failed with exit code 101.
+EXIT=101

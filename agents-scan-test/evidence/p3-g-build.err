@@ -1,0 +1,11 @@
+   Compiling bat-host-support v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-host-support)
+   Compiling better-agent-terminal v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri)
+   Compiling bat-remote-protocol v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-remote-protocol)
+   Compiling bat-app-storage v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-app-storage)
+   Compiling bat-filesystem v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-filesystem)
+   Compiling bat-accounts v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-accounts)
+   Compiling bat-git v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-git)
+   Compiling bat-runtime v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-runtime)
+   Compiling bat-agent-bridge v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-agent-bridge)
+   Compiling bat-pty v0.1.0 (/Users/eason/playground/external/better-agent-terminal-p3/.scratch/g-wt/src-tauri/crates/bat-pty)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.44s
