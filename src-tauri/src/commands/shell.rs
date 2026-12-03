@@ -196,13 +196,17 @@ mod tests {
             Some(RevealTarget::Folder(p)) => assert_eq!(p, nested),
             other => panic!("expected Folder for a deep miss, got {other:?}"),
         }
-        // A path with no existing ancestor at all resolves to nothing.
-        let bogus = if cfg!(windows) {
-            Path::new("Q:\\definitely\\not\\here\\x.txt")
-        } else {
-            Path::new("/definitely-not-here-bat/x.txt")
-        };
-        assert!(resolve_reveal_target(bogus).is_none());
+        // A subtree that has been deleted entirely falls back to the nearest folder
+        // that still exists above it.
+        let removed = dir.join("removed");
+        std::fs::create_dir_all(removed.join("inner")).expect("create removable subtree");
+        std::fs::remove_dir_all(&removed).expect("remove subtree");
+        match resolve_reveal_target(&removed.join("inner").join("x.txt")) {
+            Some(RevealTarget::Folder(p)) => assert_eq!(p, dir),
+            other => panic!("expected Folder for a removed subtree, got {other:?}"),
+        }
+        // A path with no ancestor at all resolves to nothing.
+        assert!(resolve_reveal_target(Path::new("")).is_none());
 
         std::fs::remove_dir_all(&dir).ok();
     }
