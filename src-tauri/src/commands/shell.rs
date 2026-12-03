@@ -170,7 +170,21 @@ mod tests {
         use super::{resolve_reveal_target, RevealTarget};
         use std::path::Path;
 
-        let dir = std::env::temp_dir().join("bat-reveal-target-test");
+        // Each run owns a unique directory (`create_dir` fails if it already exists,
+        // so two processes can never share one) and removes only that directory.
+        let dir = (0u32..100)
+            .find_map(|attempt| {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let candidate = std::env::temp_dir().join(format!(
+                    "bat-reveal-target-test-{}-{nanos}-{attempt}",
+                    std::process::id()
+                ));
+                std::fs::create_dir(&candidate).ok().map(|_| candidate)
+            })
+            .expect("create unique fixture dir");
         let nested = dir.join("nested");
         std::fs::create_dir_all(&nested).expect("create fixture dirs");
         let file = nested.join("real.txt");
