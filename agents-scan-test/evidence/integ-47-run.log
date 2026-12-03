@@ -1,0 +1,27 @@
+=== start 2026-12-03 23:23:18 +0800
+Auto-merging src-tauri/src/commands/claude.rs
+CONFLICT (content): Merge conflict in src-tauri/src/commands/claude.rs
+Auto-merging src-tauri/src/remote_server.rs
+CONFLICT (content): Merge conflict in src-tauri/src/remote_server.rs
+Automatic merge failed; fix conflicts and then commit the result.
+1a exit=1 MAIN_BASE=24748f1c8e3d623c39932ead2edebf3604dbe7b2 VERIFY_SHA= HEAD=192db2375a0b75622ef7aa0709cda14b31368535
+UNMERGED=src-tauri/src/commands/claude.rs src-tauri/src/remote_server.rs 
+src-tauri/src/commands/claude.rs blocks 1
+src-tauri/src/remote_server.rs blocks 2
+[feat/agents-scan-test 7066dc2] merge: 併入最新 main 以進行 4.7 驗證
+resolve exit=1
+OK：受測版本 7066dc243d4e097db8ed2b48588b0416ee6e84d4
+verify-sha exit=0 VERIFY_SHA=7066dc243d4e097db8ed2b48588b0416ee6e84d4
+ docs/plans/2026-12-03-agents-scan-test.md | 121 ++++++++++++++++++++++++++++++
+ src-tauri/src/commands/shell.rs           |  34 +++++++--
+ 2 files changed, 147 insertions(+), 8 deletions(-)
+[feat/agents-scan-test 76d8c5d] chore(verify): agents-scan-test 合併回 main 前整合驗證通過
+To github.com:slam0504/better-agent-terminal.git
+   192db23..76d8c5d  feat/agents-scan-test -> feat/agents-scan-test
+1b exit=0
+HEAD=76d8c5df4ce1d161fd95b18df3aab2024b1c67d8 PORCELAIN_LINES=0
+76d8c5d chore(verify): agents-scan-test 合併回 main 前整合驗證通過
+7066dc2 merge: 併入最新 main 以進行 4.7 驗證
+24748f1 Merge pull request #4 from slam0504/test/collision-repair-coverage
+192db23 chore(verify): agents-scan-test-p1 整合驗證通過
+=== end 2026-12-03 23:24:27 +0800
