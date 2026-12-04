@@ -1,0 +1,1 @@
+未驗證：實機驗收（G5）、cargo fmt／clippy、Windows。

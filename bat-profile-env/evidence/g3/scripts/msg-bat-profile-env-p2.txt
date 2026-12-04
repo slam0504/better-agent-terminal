@@ -1,0 +1,11 @@
+feat(bat-profile-env-p2): sidecar 依 options.profileId 設定 BAT_PROFILE_ID
+
+目的：把 Rust 注入的 owner profile 以環境變數交給 Claude agent，讓 agent 綁定 Mailroom 時讀得到正確 profile。
+關鍵決策：claude-send 在設定 BAT_AGENT_SESSION_ID 後，profileId 為非空字串才設定 BAT_PROFILE_ID，否則刪除繼承值；oneShotQueryEnv（forkSession、getSupportedModels）一律刪除；lifecycle 新增獨立 T4 案例，不改既有 T3 案例。
+合併前驗證：Codex 審查 r1 通過；階段分支上 test:sidecar 通過（新增 11 案，ok 50→53、PASS 8→16）、tsc --noEmit 與 compile exit 0。未驗證：實機 BAT 與真實 Claude SDK 子程序（僅 fake SDK）、sidecar 變異反向確認。
+
+Refs: bat-profile-env-plan-v1
+Phase: bat-profile-env-p2
+Reviewed-SHA: 33c4309407083101bdc60875e515f6166ab757ed
+Review: workflow-records:bat-profile-env/review-p2-r1.md
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

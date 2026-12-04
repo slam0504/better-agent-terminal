@@ -1,6 +1,6 @@
 # 交接紀錄：bat-profile-env-p1-rust-inject
 
-- **目前狀態**：待審查（分支：`feat/bat-profile-env-p1-rust-inject`，最新 SHA：`dfb6ecde0fadac4f370009ce25fa51f9dba3b5cf`，已推送，遠端 ls-remote 相符）
+- **目前狀態**：審查通過（r1 需修正 M9、r2 通過，受審 SHA `dfb6ecd`）；G3 已 squash 進整合分支（`4e2f317`，chore(verify) `9a12ff3`；詳見 g3-integration.md）（整合者 2026-12-04 更新；以下為階段完成時資訊：分支：`feat/bat-profile-env-p1-rust-inject`，最新 SHA：`dfb6ecde0fadac4f370009ce25fa51f9dba3b5cf`，已推送，遠端 ls-remote 相符）
 - **基準起點**：`bat-profile-env-base-v1`（`8509e7e1e1c8a667c34d8055de1854e00a0a731c`）；G0 基準 `20a69fca18597950508fe8a27ddf0cb2f8b5f022`
 - **相關連結**：規劃書 r6（`/Users/eason/playground/project/bat-mailroom/workflow-audit-20261112/data/profile-id-binding-impl-plan-draft-20261204-r6.md`，SHA-256 `d9595dc5ab8a0b7d8882b7c5b534ba7cc8df4e959ffcc7de77a4413d687d70c4`，開工前已核對相符）｜tag `bat-profile-env-plan-v1`｜審查紀錄：`review-p1-r1.md`（需修正：M9 變異範圍）、`review-p1-r2.md`（通過，受審 SHA `dfb6ecd`）
 - 所有長指令完整輸出：`/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-r5/g2/bat-p1/`（下稱 `$LOG`）
@@ -103,7 +103,7 @@ M1–M14 全部符合預期，未發生需補測試的情況。
 - 遠端 `invoke_rust_for_remote`／`call_with_emit` 實際收到的值：只有結構檢查，無執行驗證（需 runtime／sidecar）。
 - 遠端登記「一般路徑」與「遷移舊 owner」分支回傳值：無專屬測試（見第 4 節第 1 點）。
 - `strip_test_items` 排除範圍與 F15 行號逐段吻合：未逐段印出驗證。
-- Codex 審查：第 1 輪需修正（M9），第 2 輪通過（受審 SHA `dfb6ecde0fadac4f370009ce25fa51f9dba3b5cf`）；整合者更新本行。
+- Codex 審查：第 1 輪需修正（M9），第 2 輪通過（受審 SHA `dfb6ecde0fadac4f370009ce25fa51f9dba3b5cf`）；整合者 2026-12-04 已核對更新。
 - 未跑 sidecar／前端／Mailroom 檢查（不屬 Task 1 範圍）。
 - 未執行 `cargo fmt`／clippy（r6 未要求；新增程式碼未經 rustfmt 整理，既有檔案本身也有未整理的長行）。
 

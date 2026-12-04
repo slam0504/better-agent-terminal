@@ -1,0 +1,8 @@
+desktop lib 354/0/1: OK
+workspace 640/0/1: OK
+headless 341/0/1: OK
+ignored only target: OK
+sidecar ok=50: OK
+sidecar PASS=8: OK
+sidecar no fail: OK
+actual: workspace=(640, 0, 1) headless=(341, 0, 1) desktop_results=[(13, 0, 0), (29, 0, 0), (73, 0, 0), (27, 0, 0), (36, 0, 0), (24, 0, 0), (34, 0, 0), (46, 0, 0), (4, 0, 0), (354, 0, 1)] ignored_desktop=['commands::claude::tests::supported_commands_native_reads_project_commands'] ignored_headless=['commands::claude::tests::supported_commands_native_reads_project_commands'] sidecar_ok=50 sidecar_PASS=8 sidecar_bad=0

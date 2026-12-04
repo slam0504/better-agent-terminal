@@ -1,0 +1,11 @@
+feat(bat-profile-env-p1): Rust 交出 session options 前注入 owner profileId
+
+目的：讓 sidecar 取得 session 所屬的 BAT profile，供 agent 以 BAT_PROFILE_ID 自行綁定 Mailroom，不再預設 default。
+關鍵決策：本機 start／resume／client-resume 統一經 finalize_local_session_options，依登記結果設定或移除 options.profileId；遠端三個 session channel 經單一入口 prepare_remote_session_params，worktree 準備後才登記並套用 owner profile；遠端測試 fixture 以真實登記路徑預置 owner，不放寬 private 可見性。
+合併前驗證：Codex 審查 r1 需修正（M9 變異範圍）、r2 通過；階段分支上 check:tauri-rust 通過，desktop lib 354/0/1、workspace 640/0/1、headless 341/0/1；M1–M14 反向確認符合預期。未驗證：owner 有值的本機注入、遠端實際傳遞值、remote_invoke_for_window 分支（待 G5 實機），cargo fmt／clippy。
+
+Refs: bat-profile-env-plan-v1
+Phase: bat-profile-env-p1
+Reviewed-SHA: dfb6ecde0fadac4f370009ce25fa51f9dba3b5cf
+Review: workflow-records:bat-profile-env/review-p1-r2.md
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

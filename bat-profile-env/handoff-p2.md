@@ -1,8 +1,8 @@
 # 交接紀錄：bat-profile-env-p2-sidecar-env
 
-- **目前狀態**：待審查（分支：`feat/bat-profile-env-p2-sidecar-env`，最新 SHA：`33c4309407083101bdc60875e515f6166ab757ed`，已推送，遠端相符）
+- **目前狀態**：審查通過（review-p2-r1.md，受審 SHA `33c4309`）；G3 已 squash 進整合分支（`72158c4`，chore(verify) `3784520`；詳見 g3-integration.md）（整合者 2026-12-04 更新；以下為階段完成時資訊：分支：`feat/bat-profile-env-p2-sidecar-env`，最新 SHA：`33c4309407083101bdc60875e515f6166ab757ed`，已推送，遠端相符）
 - **基準起點**：`bat-profile-env-base-v1`（`8509e7e1e1c8a667c34d8055de1854e00a0a731c`）；G0 基準 `20a69fca18597950508fe8a27ddf0cb2f8b5f022`
-- **相關連結**：實作計畫 r6（SHA-256 d9595dc5…70c4，開工前核對相符）Task 2 ｜ topic 規劃書 `docs/plans/2026-12-04-bat-profile-env.md`、契約 `...-contract.md`（plan tag `bat-profile-env-plan-v1`）｜ 審查紀錄：尚無
+- **相關連結**：實作計畫 r6（SHA-256 d9595dc5…70c4，開工前核對相符）Task 2 ｜ topic 規劃書 `docs/plans/2026-12-04-bat-profile-env.md`、契約 `...-contract.md`（plan tag `bat-profile-env-plan-v1`）｜ 審查紀錄：`review-p2-r1.md`（通過，受審 SHA `33c4309`）
 - **Worktree**：`/Users/eason/playground/external/better-agent-terminal-pe-p2`；log 目錄：`/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-r5/g2/bat-p2/`
 
 ## 0. 階段起點核對（§1 a/b/c 原文；檔案 `/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-r5/g2/bat-p2/step0-start-check.txt`）
@@ -61,7 +61,7 @@ docs/plans/2026-12-04-bat-profile-env.md
 - 未啟動 BAT app、未接真實 Claude SDK／子程序；僅以 fake SDK 驗證 `options.env`。
 - Rust 端（p1）是否實際送入 `options.profileId` 未驗證，待 G3／G5。
 - 未做 sidecar 變異反向確認（r6 僅 Task 1 要求）。
-- Codex 審查尚未進行。
+- Codex 審查：r1 通過（整合者 2026-12-04 更新）。
 
 ## 6. 下一步
 1. 整合者送 Codex 審查受審 SHA 33c4309…（基準 SHA 取 `origin/feat/bat-profile-env`）。

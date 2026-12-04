@@ -56,3 +56,9 @@
 - 階段執行者／4.4：p1 遠端 headless fixture 因 `lock_owners` 為 private，改以真實登記建立 owner（window 為 None，r6 寫 Some("main")），只覆蓋「既有 owner 且已登記」分支；r1 審查判定仍符合 Task 1 C 意圖，其餘分支列限制。
 - 階段執行者／4.4：p2 把 forkSession／getSupportedModels 改為新增獨立案例（r6 寫「延伸既有」），新增 11 案而非預想數；r1 審查判定符合意圖。
 - 審查者／4.4：唯讀沙箱下 cargo 拿不到 `target/debug/.cargo-build-lock`、sidecar 測試無法建暫存目錄，皆未重跑；採交接 log。skill 所指 `trial-templates.md` 實際位於 `/Users/eason/playground/workflow/git-branch-workflow/`。
+
+## 2026-12-04 bat-profile-env G3（整合者）
+- 草案小節：4.5、4.6；skill 第 6 節調整 1、2。
+- 發生什麼事：每階段一支腳本一次呼叫完成 4.5＋4.6；`<驗證指令>` 末端加入計數核對（python 讀 log，不符即回傳非 0），因此 chore(verify) 的「驗證結果」能寫入實測數字，不必事先寫定。訊息檔放整合 worktree 的 git 目錄，commit 後刪除；trailer 於 squash 前以 `interpret-trailers --parse` 核對通過。所有核對一次通過，無擋下。
+- 環境準備（8.1）：整合 worktree 首次 pnpm／node-sidecar 安裝＋建置約 8 秒；p1 驗證（冷 target，含編譯）10:31→10:35 約 4 分鐘，p2 約 1 分鐘內。
+- 觀察：自加的 sidecar fail 樣式 `^# fail` 與 node --test 輸出格式（`ℹ fail`）不符，該子項形同未生效，事後人工確認 0 fail；日後腳本應先用基準 log 測試核對樣式能命中。

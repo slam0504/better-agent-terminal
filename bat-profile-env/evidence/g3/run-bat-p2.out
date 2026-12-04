@@ -1,0 +1,32 @@
+commit 33c4309407083101bdc60875e515f6166ab757ed
+Author: eason_tseng <slam0504@gmail.com>
+Date:   Fri Dec 4 09:38:07 2026 +0800
+
+    feat(sidecar): expose owning BAT profile to Claude as BAT_PROFILE_ID
+    
+    Let an agent inside a BAT terminal read which profile owns it, so it can
+    bind to Mailroom without guessing the default profile. Stale inherited
+    values and one-shot queries never carry the variable.
+    
+    Refs: bat-profile-env-plan-v1
+    Phase: bat-profile-env-p2
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Automatic merge went well; stopped before committing as requested
+Squash commit -- not updating HEAD
+[feat/bat-profile-env 72158c4] feat(bat-profile-env-p2): sidecar 依 options.profileId 設定 BAT_PROFILE_ID
+ 4 files changed, 237 insertions(+), 9 deletions(-)
+MERGED_SHA=72158c442ff304e15d0c4bef57e63a2f157eef81
+OK：受測版本 72158c442ff304e15d0c4bef57e63a2f157eef81
+desktop lib 354/0/1: OK
+workspace 640/0/1: OK
+headless 341/0/1: OK
+ignored only target: OK
+sidecar ok=53: OK
+sidecar PASS=16: OK
+sidecar no fail: OK
+actual: workspace=(640, 0, 1) headless=(341, 0, 1) desktop_results=[(13, 0, 0), (29, 0, 0), (73, 0, 0), (27, 0, 0), (36, 0, 0), (24, 0, 0), (34, 0, 0), (46, 0, 0), (4, 0, 0), (354, 0, 1)] ignored_desktop=['commands::claude::tests::supported_commands_native_reads_project_commands'] ignored_headless=['commands::claude::tests::supported_commands_native_reads_project_commands'] sidecar_ok=53 sidecar_PASS=16 sidecar_bad=0
+[feat/bat-profile-env 3784520] chore(verify): bat-profile-env-p2 整合驗證通過
+To github.com:slam0504/better-agent-terminal.git
+   9a12ff3..3784520  feat/bat-profile-env -> feat/bat-profile-env
+G3-STAGE-DONE bat-profile-env-p2 merged=72158c442ff304e15d0c4bef57e63a2f157eef81 verify=3784520e5e36397d1a5e1f70408c1acbc1db4fa4
+exit=0

@@ -1,0 +1,1 @@
+環境準備（pnpm install、node-sidecar install）後重新執行 build:tauri-sidecar；check:tauri-rust、test:tauri-rust、headless cargo test、test:sidecar、tsc --noEmit、compile 全部 exit 0。計數核對：

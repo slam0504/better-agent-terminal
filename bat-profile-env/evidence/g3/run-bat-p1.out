@@ -1,0 +1,36 @@
+commit dfb6ecde0fadac4f370009ce25fa51f9dba3b5cf
+Author: eason_tseng <slam0504@gmail.com>
+Date:   Fri Dec 4 09:45:37 2026 +0800
+
+    feat(tauri): pass owning profile id to Claude sessions
+    
+    Register the session owner last and hand the registered profile to the
+    runtime as options.profileId, so agents can read which profile owns them.
+    
+    Refs: bat-profile-env-plan-v1
+    Phase: bat-profile-env-p1
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Updating 8509e7e..dfb6ecd
+Fast-forward
+Squash commit -- not updating HEAD
+ src-tauri/src/commands/claude.rs       | 215 ++++++++++++++++++--
+ src-tauri/src/commands/notification.rs | 113 ++++++++++-
+ src-tauri/src/remote_server.rs         | 345 ++++++++++++++++++++++++++++++++-
+ 3 files changed, 632 insertions(+), 41 deletions(-)
+[feat/bat-profile-env 4e2f317] feat(bat-profile-env-p1): Rust 交出 session options 前注入 owner profileId
+ 3 files changed, 632 insertions(+), 41 deletions(-)
+MERGED_SHA=4e2f317dd0483a803b4681604c3df34148e61069
+OK：受測版本 4e2f317dd0483a803b4681604c3df34148e61069
+desktop lib 354/0/1: OK
+workspace 640/0/1: OK
+headless 341/0/1: OK
+ignored only target: OK
+sidecar ok=50: OK
+sidecar PASS=8: OK
+sidecar no fail: OK
+actual: workspace=(640, 0, 1) headless=(341, 0, 1) desktop_results=[(13, 0, 0), (29, 0, 0), (73, 0, 0), (27, 0, 0), (36, 0, 0), (24, 0, 0), (34, 0, 0), (46, 0, 0), (4, 0, 0), (354, 0, 1)] ignored_desktop=['commands::claude::tests::supported_commands_native_reads_project_commands'] ignored_headless=['commands::claude::tests::supported_commands_native_reads_project_commands'] sidecar_ok=50 sidecar_PASS=8 sidecar_bad=0
+[feat/bat-profile-env 9a12ff3] chore(verify): bat-profile-env-p1 整合驗證通過
+To github.com:slam0504/better-agent-terminal.git
+   8509e7e..9a12ff3  feat/bat-profile-env -> feat/bat-profile-env
+G3-STAGE-DONE bat-profile-env-p1 merged=4e2f317dd0483a803b4681604c3df34148e61069 verify=9a12ff33b255e3f2f28656f19b8b36f9484156ff
+exit=0

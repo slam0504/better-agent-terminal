@@ -1,0 +1,5 @@
+
+> better-agent-terminal@0.0.1-dev build:tauri-sidecar /Users/eason/playground/external/better-agent-terminal-pe-integ
+> node scripts/build-node-sidecar.mjs
+
+[build-node-sidecar] bundled /Users/eason/playground/external/better-agent-terminal-pe-integ/node-sidecar/src/server.mjs -> /Users/eason/playground/external/better-agent-terminal-pe-integ/node-sidecar/dist/server.mjs
