@@ -8,6 +8,11 @@
 //     claude.getSupportedModels) must NOT pass BAT_AGENT_SESSION_ID on, even
 //     when the sidecar's own environment holds a stale value.
 //
+// T4: the owning BAT profile (options.profileId, set by the Rust host) reaches
+//     the child as BAT_PROFILE_ID on the same lifecycle paths, never leaks
+//     between sessions or from a stale sidecar environment, and is absent (not
+//     inherited) on one-shot queries and when no profile is given.
+//
 // Failures are classified by message prefix so a reverse test can tell why a
 // case failed:
 //   IDENTITY: the identity assertion failed (lists the actual value)
@@ -31,6 +36,7 @@ const { closeLiveQuery, reloadClaudeSession } = await import('../src/handlers/cl
 const { __resetMetadataCacheForTests } = await import('../src/handlers/claude-readonly.mjs')
 
 const ENV_KEY = 'BAT_AGENT_SESSION_ID'
+const PROFILE_KEY = 'BAT_PROFILE_ID'
 
 // ---- assertion helpers -----------------------------------------------------
 
@@ -66,6 +72,20 @@ function identityAbsent(options, label) {
   const actual = effectiveEnv(options)[ENV_KEY]
   if (actual !== undefined) {
     throw new Error(`IDENTITY: ${label}: ${ENV_KEY} must be absent, actual ${describeValue(actual)}`)
+  }
+}
+
+function profileEquals(options, expected, label) {
+  const actual = effectiveEnv(options)[PROFILE_KEY]
+  if (actual !== expected) {
+    throw new Error(`IDENTITY: ${label}: expected ${PROFILE_KEY}=${describeValue(expected)}, actual ${describeValue(actual)}`)
+  }
+}
+
+function profileAbsent(options, label) {
+  const actual = effectiveEnv(options)[PROFILE_KEY]
+  if (actual !== undefined) {
+    throw new Error(`IDENTITY: ${label}: ${PROFILE_KEY} must be absent, actual ${describeValue(actual)}`)
   }
 }
 
@@ -356,6 +376,149 @@ testCase('T3 getSupportedModels: child env has no BAT_AGENT_SESSION_ID and keeps
       const options = sdk.calls[0]
       setup(typeof effectiveEnv(options).PATH === 'string' && effectiveEnv(options).PATH === process.env.PATH, 'child env should keep PATH')
       identityAbsent(options, 'getSupportedModels child env')
+    } finally {
+      __resetMetadataCacheForTests()
+    }
+  }))
+})
+
+// T4 cases: BAT_PROFILE_ID follows options.profileId on each lifecycle path.
+
+// Workspace Restart: stopSession then startSession(id, {cwd, agentPreset,
+// profileId}). The profile comes from the new start options, never from the
+// options the stopped session left behind.
+testCase('T4 restart stop then start keeps owner profile', async () => {
+  const sdk = fakeSdk()
+  await withSdk(sdk, () => withEnv({ [PROFILE_KEY]: undefined }, async () => {
+    const terminalId = 'profile-restart'
+    await start(terminalId, { agentPreset: 'claude-code', profileId: 'p1' })
+    const first = await sendOne(sdk, terminalId)
+    const stop = await rpc('claude.stopSession', { sessionId: terminalId })
+    setup(stop.error === undefined, `stopSession RPC error: ${JSON.stringify(stop.error)}`)
+    await start(terminalId, { agentPreset: 'claude-code', profileId: 'p1' })
+    const second = await sendOne(sdk, terminalId)
+    profileEquals(first, 'p1', 'query before restart')
+    profileEquals(second, 'p1', 'query after restart')
+  }))
+})
+
+testCase('T4 restart without profileId in the new start options has no BAT_PROFILE_ID', async () => {
+  const sdk = fakeSdk()
+  await withSdk(sdk, () => withEnv({ [PROFILE_KEY]: undefined }, async () => {
+    const terminalId = 'profile-restart-missing'
+    await start(terminalId, { agentPreset: 'claude-code', profileId: 'p1' })
+    const first = await sendOne(sdk, terminalId)
+    const stop = await rpc('claude.stopSession', { sessionId: terminalId })
+    setup(stop.error === undefined, `stopSession RPC error: ${JSON.stringify(stop.error)}`)
+    await start(terminalId, { agentPreset: 'claude-code' })
+    const second = await sendOne(sdk, terminalId)
+    profileEquals(first, 'p1', 'query before restart')
+    profileAbsent(second, 'query after restart without profileId (no leftover from the old options)')
+  }))
+})
+
+// Conversation panel Reload: reloadSession reuses the stored s.options.
+testCase('T4 reload keeps stored profile', async () => {
+  const sdk = fakeSdk()
+  await withSdk(sdk, () => withEnv({ [PROFILE_KEY]: undefined }, async () => {
+    const terminalId = 'profile-reload'
+    await start(terminalId, { profileId: 'p1' })
+    const first = await sendOne(sdk, terminalId)
+    const rebuilt = await reloadOne(sdk, terminalId)
+    profileEquals(first, 'p1', 'initial query')
+    profileEquals(rebuilt, 'p1', 'reloaded query')
+  }))
+})
+
+testCase('T4 resume: query carries the profile from resume options', async () => {
+  const sdk = fakeSdk()
+  const terminalId = 'profile-resume'
+  const sdkSessionId = 'prior-sdk-session-profile'
+  const projectDir = join(projectsDir, cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+  mkdirSync(projectDir, { recursive: true })
+  writeFileSync(join(projectDir, `${sdkSessionId}.jsonl`), [
+    JSON.stringify({ type: 'user', uuid: 'hist-pu-1', timestamp: '2026-05-10T00:00:00.000Z', message: { role: 'user', content: 'ping' } }),
+    JSON.stringify({ type: 'assistant', uuid: 'hist-pa-1', timestamp: '2026-05-10T00:00:01.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'pong' }] } }),
+  ].join('\n') + '\n')
+  __setProjectsDirOverrideForTests(projectsDir)
+  try {
+    await withSdk(sdk, () => withEnv({ [PROFILE_KEY]: undefined }, async () => {
+      touchedSessions.add(terminalId)
+      const reply = await rpc('claude.resumeSession', { sessionId: terminalId, sdkSessionId, options: { cwd, profileId: 'p1' } })
+      setup(reply.error === undefined, `resumeSession RPC error: ${JSON.stringify(reply.error)}`)
+      setup(reply.result?.ok === true && !reply.result?.stale, `resumeSession should find history, got ${JSON.stringify(reply.result)}`)
+      const options = await sendOne(sdk, terminalId)
+      setup(options.resume === sdkSessionId, `options.resume should be ${sdkSessionId}, actual ${describeValue(options.resume)}`)
+      profileEquals(options, 'p1', 'resumed query')
+    }))
+  } finally {
+    __setProjectsDirOverrideForTests(undefined)
+  }
+})
+
+testCase('T4 /clear: query after resetSession + start carries the profile from the new start', async () => {
+  const sdk = fakeSdk()
+  await withSdk(sdk, () => withEnv({ [PROFILE_KEY]: undefined }, async () => {
+    const terminalId = 'profile-clear'
+    await start(terminalId, { profileId: 'p1' })
+    const first = await sendOne(sdk, terminalId)
+    const reset = await rpc('claude.resetSession', { sessionId: terminalId })
+    setup(reset.error === undefined, `resetSession RPC error: ${JSON.stringify(reset.error)}`)
+    setup(!sessions.has(terminalId), 'resetSession should drop the session record')
+    await start(terminalId, { profileId: 'p1' })
+    const second = await sendOne(sdk, terminalId)
+    profileEquals(first, 'p1', 'query before /clear')
+    profileEquals(second, 'p1', 'query after /clear')
+  }))
+})
+
+testCase('T4 two sessions: interleaved sends and reloads keep each profile separate', async () => {
+  const sdk = fakeSdk()
+  await withSdk(sdk, () => withEnv({ [PROFILE_KEY]: undefined }, async () => {
+    const a = 'profile-two-a'
+    const b = 'profile-two-b'
+    await start(a, { profileId: 'p1' })
+    await start(b, { profileId: 'p2' })
+    const sendA = await sendOne(sdk, a)
+    const sendB = await sendOne(sdk, b)
+    const reloadA = await reloadOne(sdk, a)
+    const reloadB = await reloadOne(sdk, b)
+    profileEquals(sendA, 'p1', 'send A')
+    profileEquals(sendB, 'p2', 'send B')
+    profileEquals(reloadA, 'p1', 'reload A')
+    profileEquals(reloadB, 'p2', 'reload B')
+  }))
+})
+
+testCase('T4 forkSession: child env has no BAT_PROFILE_ID even when the sidecar env holds a stale one', async () => {
+  const sdk = fakeSdk({ forkedSessionId: 'forked-sdk-session' })
+  await withSdk(sdk, () => withEnv({ [PROFILE_KEY]: 'stale' }, async () => {
+    const terminalId = 'profile-fork'
+    await start(terminalId, { sdkSessionId: 'prior-sdk-session', profileId: 'p1' })
+    const reply = await rpc('claude.forkSession', { sessionId: terminalId })
+    setup(reply.error === undefined, `forkSession RPC error: ${JSON.stringify(reply.error)}`)
+    setup(sdk.calls.length === 1, `forkSession should call sdk.query exactly once, called ${sdk.calls.length}`)
+    const options = sdk.calls[0]
+    setup(options.forkSession === true, 'the fork query should set forkSession: true')
+    setup(typeof effectiveEnv(options).PATH === 'string' && effectiveEnv(options).PATH === process.env.PATH, 'child env should keep PATH')
+    profileAbsent(options, 'forkSession child env')
+  }))
+})
+
+testCase('T4 getSupportedModels: child env has no BAT_PROFILE_ID even when the sidecar env holds a stale one', async () => {
+  const marker = { value: 'lifecycle-marker-model', displayName: 'Lifecycle Marker', description: 'marker' }
+  const sdk = fakeSdk({ supportedModels: [marker] })
+  await withSdk(sdk, () => withEnv({ [PROFILE_KEY]: 'stale' }, async () => {
+    __resetMetadataCacheForTests()
+    try {
+      const reply = await rpc('claude.getSupportedModels', { sessionId: 'profile-models' })
+      setup(reply.error === undefined, `getSupportedModels RPC error: ${JSON.stringify(reply.error)}`)
+      setup(sdk.calls.length === 1, `getSupportedModels should call sdk.query exactly once, called ${sdk.calls.length}`)
+      const models = Array.isArray(reply.result) ? reply.result : []
+      setup(models.some(m => m?.value === marker.value), 'result should include the fake SDK marker model (SDK path not taken?)')
+      const options = sdk.calls[0]
+      setup(typeof effectiveEnv(options).PATH === 'string' && effectiveEnv(options).PATH === process.env.PATH, 'child env should keep PATH')
+      profileAbsent(options, 'getSupportedModels child env')
     } finally {
       __resetMetadataCacheForTests()
     }

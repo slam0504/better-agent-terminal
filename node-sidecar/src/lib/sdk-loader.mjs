@@ -17,11 +17,12 @@ let _sdkOverride = null
 
 // Environment for one-off SDK queries that are not a BAT terminal's
 // conversation (forkSession, getSupportedModels). Same as process.env minus
-// BAT_AGENT_SESSION_ID, so a stale value inherited by the sidecar cannot
-// identify these CLI processes as a terminal.
+// BAT_AGENT_SESSION_ID and BAT_PROFILE_ID, so stale values inherited by the
+// sidecar cannot identify these CLI processes as a terminal or its profile.
 export function oneShotQueryEnv() {
   const env = { ...process.env }
   delete env.BAT_AGENT_SESSION_ID
+  delete env.BAT_PROFILE_ID
   return env
 }
 
