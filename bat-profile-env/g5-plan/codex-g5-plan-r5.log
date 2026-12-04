@@ -1,0 +1,1643 @@
+OpenAI Codex v0.169.0
+--------
+workdir: /Users/eason/playground/project/bat-mailroom
+model: gpt-6.1-sol
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a23f57-4c15-7a70-a976-f6976bcfaad4
+--------
+user
+你是唯讀審查者，對一份 G5 實機驗收方案草稿第 5 版做**限定範圍複審**。以繁體中文（台灣用語）回覆。不得修改任何檔案、不得做任何 git 寫入（含 fetch）、不得建置、不得啟動任何服務或程式、不得執行測試；只用 cat／grep／sed／diff／git show／git log 等唯讀指令。不得執行方案內的腳本，也不得讀取 ~/.claude.json 的值。
+
+受審：/Users/eason/playground/project/bat-mailroom/workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md（SHA-256 e994952ff01c15c19d115822425ddb203cc2cf634b70f3dd513f015b34cd3756）
+前一版：同目錄 profile-id-g5-acceptance-plan-draft-20261204-r4.md（SHA-256 9fdf31c957301cf26d485fb629fd419b9da5957b3c24b103e1e7a1e4e83e6989），第 4 輪審查結論「通過」，紀錄 /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-r5/g5/review-g5-plan-r4.md（含 3 項建議）。
+使用者核定：/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-r5/g5/g5-plan-approval-r4.md。
+程式：BAT /Users/eason/playground/external/better-agent-terminal-pe-integ（受測 3784520e5e36397d1a5e1f70408c1acbc1db4fa4）。引用行號請用 git show "<SHA>:<path>" 核對。
+
+複審範圍（使用者限定）：只審 r4→r5 差異、下列措辭與操作限制、必要連動；不重開已通過的產品議題，不重審第 4 輪已核對正確的部分；D1–D8 維持前次核定，不審。
+1. sidecar 時點：改為「建立並掛載本機 Claude 面板可觸發 sidecar；可能在前置 getSessionState 時已啟動」，不宣稱 P6 前必然不存在。
+2. SDK 子程序限制：「不啟動 SDK query／bridge」限於指定 C0 操作，明列 C0 不送訊息、不開模型清單；G5 其他受測 Claude terminal 也避免開模型清單（測試操作限制，不是產品限制）；模型清單在符合條件時建立獨立 SDK query，是否實際干擾 §8.0 未驗證。
+3. 腳本狀態：改為「尚未對真實資料執行；q-mcp.py 已做合成資料檢查，q-snapshot.py 僅做語法檢查」，並註明本輪沒有重跑合成案例。
+4. 修訂紀錄（第 3→4 版）第 1 項位置索引 (2b) → (2a)，不改操作流程。
+
+請核對：
+A. 以 diff r4 r5 確認所有改動都可對應「修訂紀錄（第 4 版 → 第 5 版）」四項或其必要連動，沒有範圍外改動、沒有改變操作順序或停止規則（新增的「不開模型清單」限制與其誤開處置除外，請判斷其處置是否合理且與既有停止條件不矛盾）。
+B. 第 1 項：新增引用（ClaudeAgentPanel.tsx:2428、commands/claude.rs:5028-5051、3497-3504）是否成立、措辭是否不再過強；H13、P6、V8a (2c)、修訂紀錄第 3→4 版第 2 項、附錄 A 是否一致。
+C. 第 2 項：ClaudeAgentPanel.tsx:2655-2662、claude-readonly.mjs:236-242、304-315 是否支持「符合條件時建立獨立 SDK query」及所列條件；§2.1 第 8 點、§8.0、V8a (2c) 與停止條件是否一致；有沒有把測試操作限制寫成產品限制，或把未驗證寫成已確認。
+D. 第 3、4 項是否正確完成。
+E. 是否引入新的矛盾或隔離風險。
+
+輸出：問題清單（嚴重度：阻擋／建議；方案行號；問題；證據；建議修法）；實際核對且正確的項目；未驗證項目。最後一行只寫「審查結論：通過」或「審查結論：需修正」（有阻擋問題才判需修正）。
+
+codex
+我會只核對 r4→r5 差異、指定程式引用與必要連動，並以唯讀方式確認是否改變操作順序或停止規則；不執行腳本、測試或服務。
+
+exec
+/bin/zsh -lc 'cat AGENTS.md' in /Users/eason/playground/project/bat-mailroom
+ exited 1 in 0ms:
+cat: AGENTS.md: No such file or directory
+
+exec
+/bin/zsh -lc 'cat /Users/eason/.agents/skills/git-branch-workflow/SKILL.md' in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+---
+name: git-branch-workflow
+description: >
+  在 git repo 修改追蹤中的檔案時使用（功能開發、bug 修正、重構；不論使用者有沒有提到 commit），或使用者提到階段分支、
+  整合分支、worktree 平行開發、Reviewed-SHA、chore(verify)、交接紀錄時使用。依「Git 分支與 commit
+  工作流草案」執行：Claude 主 session 擔任整合者並負責所有 git 寫入，階段實作交給 subagent，
+  審查交給 Codex（唯讀）。Claude Code 用 /git-branch-workflow；Codex 用 $git-branch-workflow。
+---
+
+# git-branch-workflow
+
+## 0. 規範來源
+
+- 唯一依據是草案：`/Users/eason/playground/workflow/git-branch-workflow/git-branch-workflow-draft.md`。
+  本 skill 只補充 AI agent 執行草案時的分工與注意事項，不複製草案的指令；指令一律回草案對應小節讀取當下版本。
+- 先讀草案第 3 節（角色）與第 4 節開頭「指令區塊的共同規則」，再依角色讀需要的小節，不必一次讀完整份。
+- 交接紀錄模板：同目錄的 `trial-templates.md` 模板 A。
+- 本 skill 與草案衝突時以草案為準，並記入試跑紀錄（第 7 節）。
+
+## 1. 適用範圍與角色
+
+- 適用：在 git repo 修改追蹤中的檔案（功能開發、bug 修正、重構），不論使用者有沒有提到 commit；成果一律經整合分支、審查後才進 `main`。只讀的問答、調查、審查不需要開整合分支。
+- 不適用：使用者明確要求直接修改、不走流程時。
+- 專案自己的 CLAUDE.md／AGENTS.md 另有 git 流程規範時，以專案為準，不套用本 skill。
+- 角色由執行環境決定，不需要使用者指定：
+
+| 執行環境 | 角色 | 負責 | 不可做 | 要讀的草案小節 |
+|---|---|---|---|---|
+| Claude 主 session | 整合者 | 4.1 規劃、4.2 共用契約與 base tag、派工給階段執行者、送審、4.5 依序合併、4.6 整合驗證、4.7 合併回 `main`、4.8 清理、紀錄分支的 commit 與推送 | 自己在階段 worktree 開發 | 4.1、4.2、4.5–4.8、5.2、5.3 |
+| Claude subagent（被派到某個階段） | 階段執行者 | 4.3 建立 worktree、開發、commit 與推送、4.4 依審查修正、寫交接紀錄檔 | 切換到 `feat/<topic>` 或 `main`；rebase、force push；合併、建立 `chore(verify)`、刪除分支；commit 紀錄分支 | 4.3、4.4、5.1、第 6 節 |
+| Codex | 審查者 | 依 4.4 審查受審 SHA，回覆完整審查紀錄 | 任何 git 寫入；修改 repo 檔案 | 4.4 |
+
+使用者在對話中明確指定其他分工時，依使用者指示。
+
+## 2. 整合者開工
+
+1. `git fetch origin`、`git branch --show-current`、`git worktree list`，並讀紀錄分支（第 3 節）裡進行中 topic 的交接與審查紀錄。
+2. 有進行中的 topic 就從紀錄接續；沒有就從 4.1 開始。先向使用者說明目前狀態與下一步再動手。
+3. 專案設定盡量自己查，查不到才問：
+   - 遠端：`origin`。repo 沒有遠端就停止並問使用者。
+   - `<驗證指令>`：從專案 CLAUDE.md／AGENTS.md、`package.json` scripts、Makefile、CI 設定推得，寫進規劃書。
+   - 預設不走 MR（4.5、4.7 在本機合併，4.9 不適用）；使用者要求走 MR 時才依 4.9。
+4. 需求只需要一個階段時，就規劃成單一階段 `p1`，流程不省略。
+5. 對外且不易撤回的動作先問使用者：4.7 步驟 3（合併並推送 `main`）、4.8 刪除遠端分支。推送 `feat/*` 分支、tag 與紀錄分支不必每次確認。
+
+## 3. 紀錄存放（預設）
+
+交接紀錄、審查紀錄、試跑紀錄放在獨立的紀錄分支 `workflow-records`，不放在階段分支：寫在階段分支會改變受審 SHA，每次更新紀錄都要重新審查。
+
+- worktree：`../<repo>-records`（`<repo>` 是主 checkout 的目錄名稱）
+- 檔案：`<topic>/handoff-p<N>.md`、`<topic>/review-p<N>-r<M>.md`、`trial-log.md`
+- 建立（整合者，只做一次；遠端已有就沿用）：
+  ```bash
+  git fetch origin
+  if git show-ref --verify --quiet refs/remotes/origin/workflow-records; then
+    git worktree add ../<repo>-records workflow-records
+  else
+    git worktree add --orphan -b workflow-records ../<repo>-records
+  fi
+  ```
+- 只有整合者在紀錄 worktree commit 與推送（`git push -u origin workflow-records`）。subagent 與 Codex 只寫檔或回覆內容，避免多方同時操作同一個 worktree。
+- 紀錄分支不合併進 `main`，4.8 也不刪除它。
+
+## 4. 派工給階段執行者（subagent）
+
+每個階段派一個 subagent；互不影響的階段可以平行派出。prompt 要自包含：
+
+- 要先載入 `git-branch-workflow` skill，角色是 `<topic>-p<N>` 的階段執行者
+- 規劃書中這個階段的範圍、完成條件、允許開始條件
+- 分支名稱、base tag、worktree 路徑（`../<repo>-p<N>`）、`<驗證指令>`
+- 交接紀錄檔的絕對路徑（在紀錄 worktree）
+- 完成條件：commit 符合 5.1、已推送、驗證指令通過、交接紀錄已寫；回報分支頂端 SHA
+
+審查要求修正時，派新的 subagent，附上審查紀錄的路徑。
+
+## 5. 送審（整合者呼叫 Codex）
+
+階段執行者回報後，整合者取得基準 SHA（`git rev-parse origin/feat/<topic>`）與受審 SHA（遠端階段分支頂端），執行（Bash timeout 設 600000，或放背景執行）：
+
+```bash
+codex exec -C <階段 worktree> -s read-only \
+  -o <紀錄 worktree>/<topic>/review-p<N>-r<M>.md \
+  "使用 \$git-branch-workflow 擔任審查者。審查 <topic>-p<N> 第 <M> 輪：基準 SHA <基準 SHA>，受審 SHA <受審 SHA>，交接紀錄 <交接紀錄路徑>。依草案 4.4 審查；最後的回覆就是完整審查紀錄（基準 SHA、受審 SHA、審查結論與問題清單、驗證結果、未驗證項目、試跑觀察），最後一行寫「審查結論：通過」或「審查結論：需修正」。"
+```
+
+- `-s read-only` 讓 Codex 無法寫入任何檔案；審查紀錄由 `-o` 寫出最後的回覆。
+- 用 `tail -n 1` 讀結論行判定結果：
+  - 需修正：依第 4 節派新的 subagent 修正，再送下一輪（`<M>` 加 1）。
+  - 通過：commit 並推送紀錄分支，以這份紀錄的受審 SHA 作為 4.5 的 `Reviewed-SHA`。
+  - 檔案不存在、沒有結論行，或紀錄中的受審 SHA 與送審時不同：停止並回報，不要自行判定通過。
+- Codex 審查者：只讀，不執行任何 git 寫入；需要跑測試但被唯讀限制擋下時，列為未驗證項目並說明原因。
+
+## 6. agent 執行草案指令區塊時的調整
+
+草案的指令區塊以「同一個互動終端機」為前提。agent 的 shell 工具與互動終端機不同，只允許做下列調整，其他部分照草案原樣執行：
+
+1. **shell 變數不會跨工具呼叫保留**：Claude Code 的 Bash 工具與 Codex 每次呼叫都是新的 shell，`MERGED_SHA`、`VERIFY_SHA`、`FINAL`、`MAIN_BASE`、`REVIEWED` 等變數在下一次呼叫會消失。草案要求在同一個終端機依序執行的區塊（例如 4.5 步驟 2 接 4.6、4.7 步驟 1a 接 1b、4.7 步驟 2 接步驟 3），要放在**同一次**指令呼叫裡執行，可以先寫成暫存腳本再用 `bash <腳本>` 執行。不要另外加 `set -e` 或改寫 `&&` 串接。
+   - 變數消失時核對會失敗而停止，不會誤合併。**不可**為了讓核對通過而手動把 SHA 填回變數，那等於跳過核對。
+2. **不能開互動編輯器**：4.5 的 `git commit` 會開編輯器。先依 5.2 格式把訊息寫進檔案，把該處的 `git commit` 換成 `git commit -F <訊息檔>`。訊息檔要放在 worktree 以外，放在 worktree 內會讓 `git status --porcelain` 核對失敗；改放在該 worktree 的 git 目錄（例如 `"$(git rev-parse --git-dir)/wf-commit-msg.txt"`），commit 完刪除。不要放 `$TMPDIR` 或 `/tmp`，重開機會被清空。
+   - trailer 要放在訊息檔最後一段而且連續：`Refs`、`Phase`、`Reviewed-SHA`、`Review` 和 `Co-Authored-By` 等其他 trailer 之間不留空行。git 只把最後一段當 trailer，中間多一個空行，`Reviewed-SHA` 就讀不到；4.6、4.7 不會發現，到 4.8 清理才被擋下，那時 commit 已經合併，無法修正。
+   - 寫好訊息檔後，在設定 `REVIEWED` 之後、4.5 步驟 2 之前，同一次指令呼叫裡先核對訊息檔；核對失敗就停止，不執行步驟 2，改正訊息檔後重新核對：
+     ```bash
+     test -n "$REVIEWED" \
+       && T=$(git interpret-trailers --parse "<訊息檔>") \
+       && test "$(printf '%s\n' "$T" | grep '^Phase:')" = 'Phase: <topic>-p<N>' \
+       && test "$(printf '%s\n' "$T" | grep '^Reviewed-SHA:')" = "Reviewed-SHA: $REVIEWED" \
+       && test "$(printf '%s\n' "$T" | grep '^Refs:')" = 'Refs: <票號>' \
+       || exit 1
+     ```
+     `--parse` 只輸出 git 認得的 trailer，所以 `Reviewed-SHA` 被空行隔開時這裡就會失敗；每個欄位都要剛好一行而且值相符，同一欄位多出矛盾的值也會擋下。核對在 commit 之前，失敗不會改動任何 git 狀態。
+3. **佔位符全部換成實際值**：`<topic>`、`<slug>`、`<repo>`、`<驗證指令>`、`<票號>` 等換完才執行，不可留下角括號。沒有票號時 `Refs` 寫規劃書 tag（例如 `<topic>-plan-v1`）。`<Reviewed-SHA>` 必須取自審查紀錄，**不可**用 `git rev-parse` 現取遠端頂端代替，否則 4.5 的核對就失去意義。
+4. **核對失敗就停止**：任何 `test` 核對失敗或整段回傳非 0，停止並回報失敗的是哪一項、相關 SHA 是什麼。不改寫指令、不拿掉核對、不加 `--force`、不手動補建驗證紀錄；依草案該節列出的處理方式處理，草案沒寫到的情況問使用者。
+5. 認為草案指令的順序或旗標需要調整時，不要自行修改，記入試跑紀錄，由人決定是否修訂草案。
+
+## 7. 交接與試跑紀錄
+
+- 階段執行者結束前依模板 A 寫交接紀錄（填最新 SHA）；整合者在 session 結束前 commit 並推送紀錄分支，確保換環境後能接續。
+- 流程已正式採用，仍持續觀察。遇到下列情況時，在紀錄分支的 `trial-log.md` 追加一筆（日期、角色、草案小節、發生什麼事、怎麼處理）；subagent 與 Codex 改為在回報或審查紀錄中寫出，由整合者轉記：
+  - 草案指令照抄無法執行，或第 6 節的調整不夠用
+  - 核對擋下（不論是否預期中）
+  - 草案沒寫到、必須問使用者才能繼續的情況
+  - 每個 worktree 的環境準備時間（草案 8.1）
+  - 流程明顯不合實際使用情境的地方
+
+exec
+/bin/zsh -lc "rg -n 'G5|g5|profile-id' /Users/eason/.codex/memories/MEMORY.md" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+45:- G0, G1, profile-id, approval-gate, base-tag, git-branch-workflow, readonly-review
+55:- bat-mailroom, profile-id, headless, supported_agents_native, scan_agents_dir, WouldBlock, TimedOut, node-sidecar, read-only-review, SHA-256
+65:- bat-mailroom, profile-id, headless, readonly-review, mutation-testing, remote_server.rs, baseline, SHA-256
+75:- profile-id-binding, BAT_PROFILE_ID, Rust, owner-registration, mutation-testing, HeadlessHost, HostContext, readonly-review
+624:- 觀察到送審稿另有可核實的疑點：G4 F37-3#2 主審註記與 summary 落點相反；G5a N2 理由自稱「狀態列另計」為推論卻仍列 S；G2 FB13.3-3 的來源不支持其結論。這些正好說明不能只按原總表核定。 [Task 1]
+770:- 本次測試的固定結果：`G5a-40a-login` 29 passed/4 failed；`G5a-40b-review-actions` 51/13；`G2-feature12-paydate` 42/9；`G5b-44-page` 36/5；`G5b-44-notice` 111/3。FAIL 包含本次要確認的行為，不代表全部是本次新增缺陷。 [Task 3]
+
+exec
+/bin/zsh -lc 'cat /Users/eason/.codex/docs/memories/approved/taiwan-wording-vocabulary.md' in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+---
+status: approved
+scope: global
+applies_to: both
+confidence: verified
+verified_on: 2026-08-19
+source: distill(v1)+ 2026-08-19 session 草稿經 owner 人工審核修訂(v2)
+reviewed_by: slam0504
+supersedes: 本檔 v1(2026-07-20,commit 歷史可查)
+---
+
+# 台灣慣用語詞條表與校對工作流
+
+書面中文(報告、文件、commit message、MR / PR 描述、對話輸出)遵循台灣書面語。
+v2(2026-08-19,owner 審核):新增「代理人速記」分類與構詞模式、整理 a7baf5a 對照範例、
+校對工作流改兩段式;v1 內容(對岸用語詞表、語感避免類)全數保留於後,並補回
+v1 曾核可但正式來源漏收的「播種 → seed」條目。
+
+## 詞表:代理人速記 → 自然中文(2026-08-19 新增)
+
+模型在長對話中自我增強出的內部速記。一對一長期對話裡讀者或許能根據前後文理解,
+但團隊文件的每位新讀者都得重新理解,必須避免。
+修法多半是「展開成完整句子」,不是逐詞替換——同一速記在不同語境展開成不同句子,
+機械代換會產出同樣不自然的重複套語。
+
+### 一律改寫(生造中文速記,內外都不用)
+
+| 速記 | 展開方向 | 說明 |
+|---|---|---|
+| 守門(測試) | 防止回歸的測試 / 啟動前檢查 | 依語境:test 或 runtime guard |
+| 打紅 / 帶紅 | 讓測試失敗 / 測試出現失敗 | |
+| 紅在正題 | 因目標行為遭破壞而失敗 | |
+| 零接線 / 零異動 / 零丟失 | 尚未接入正式流程 / 沒有任何變更 / 內容不會遺失 | 「零+名詞」壓縮一律展開成否定句 |
+| 打通 | 完成串接 | a7baf5a 硬性裁決 B |
+| 收乾 | 事件處理完成 / 清空 | |
+| 錄流 | wire log(原始通訊紀錄) | a7baf5a 硬性裁決 A,11 處全改 |
+| 閉環 | 完整流程 | |
+| 泛化 | 共用 / 抽出共同邏輯 | 僅限這個語意;機器學習的泛化(generalization)是正式術語,不改 |
+| 量牆鐘 | 以實際經過時間(wall clock)判定 | |
+| 縫隙 | 整合缺口 / 任務銜接處 | 測試設計語境的 seam 指可替換或攔截的位置,保留原文加說明,不硬譯 |
+| 臨場輸入 | 未經核可的臨時判定條件 | |
+| 誠實邊界 | 保證範圍 | |
+| 硬性項目 | 系統管控項目 / 需由系統解除的項目 | 僅限 sdlc-workbench escalation 語境的既有裁決,非全域替換規則 |
+
+### 內部可用、對外說明(英文術語:內部紀錄可保留,對使用者書面首次出現加中文說明)
+
+| 術語 | 對外寫法 |
+|---|---|
+| fail loud | 明確拒絕並回報錯誤(fail loud) |
+| fail-closed | 採 fail-closed(逾時或異常時預設拒絕) |
+| production path | 正式執行路徑 |
+| projection | 由既有紀錄重新計算(projection) |
+| one-shot | 獨立的單次執行(one-shot) |
+| oracle surface | 測試能判斷哪些行為(oracle surface) |
+| evidence runner | 執行測試並收集證據的工具(evidence runner) |
+| ownership | 依語境:責任歸屬 / 資源持有權 / 生命週期管理 |
+| bounded wait | 設有逾時上限的等待 |
+| mutation(測試) | 變異測試中刻意植入的錯誤(mutation) |
+
+## 構詞模式(比詞條更通用,新速記出現時先對照這裡)
+
+1. 「零+名詞」壓縮(零丟失 / 零接線 / 零變更)→ 展開成否定句
+2. 「異 / 全 / 雙 / 逐+名詞」文言壓縮(異 cwd / 全 package / 逐 task)→ 展開(cwd 不一致時 / 所有 package / 逐項任務)
+3. 英文名詞硬接中文動詞(打通 wire / 收乾事件 / 錄流收尾)→ 拆成完整動作句
+4. 名詞堆疊無動詞(收尾 ownership / Usage 語意雙軌 / STALE 權威判定)→ 補主詞與動詞
+5. 顏色與攻防隱喻(打紅 / 紅燈特徵 / 帶紅)→ 直述「測試失敗」;「偽陽性」通行可留
+6. 保留英文的術語首次出現加中文說明,之後可直接使用
+
+## 對照範例
+
+完整 90 條見 ai-software-engineering repo 的
+`.superpowers/sdd/2026-08-14-m3b-multi-session/readme-language-report.md`。
+以下選句子級改寫(不是換詞是重寫):前 14 組整理自 a7baf5a owner 兩輪 README 審查,
+末 1 組整理自 2026-08-19 的 owner review。
+
+| 原文 | 改後 |
+|---|---|
+| 先 quiesce 舊 session、等事件收乾與錄流收尾,再開新 | 先讓舊 session 停止接受新工作並完成收尾,等待事件處理完成並關閉 wire log,再開啟新的 session |
+| 超限 fail loud | 超出上限時明確拒絕並回報錯誤(fail loud) |
+| 切回零丟失 | 切回時內容不會遺失 |
+| 異 cwd 拒絕 | cwd 不一致時拒絕恢復 |
+| 收尾 ownership — 錄流收尾多來源併發時由 RecordingLease 保證恰一次 | 收尾責任歸屬 — 多個來源同時要求收尾時,由 `RecordingLease` 確保只執行一次 |
+| dirty-tree 拒核 | 工作樹有未提交變更時拒絕核可 |
+| 未知結局不偽裝 exit 0 | 無法確認程序結束狀態時,不會將結果記為 exit 0 |
+| 核可後規格變更即時觸發 STALE 失效 | 核可後規格一有變更,狀態立即轉為 STALE |
+| 紅燈特徵匹配已核可 descriptor | 測試輸出符合預先核可的失敗特徵 |
+| 逐 task risk 決議(selected < planner 需 override_reason) | 逐項任務的風險決議(所選風險等級低於規劃器建議時必須填寫 `override_reason`) |
+| 雙 CLI wire 打通 | 完成 Claude Code stream-json 與 Codex app-server JSON-RPC 串接 |
+| 稽核寫入失敗 fail-loud 直達 UI | 稽核寫入失敗時立即在 UI 顯示錯誤 |
+| provider 端強制零 workspace 變更 | 由 provider 強制禁止變更 workspace 內容 |
+| 80-rune 截斷 | 最多顯示 80 個 Unicode 字元 |
+| 刪除兩處守門時,必須各自紅在正題斷言 | 分別移除這兩項檢查時,對應的測試都必須因目標行為遭到破壞而失敗 |
+
+使用者每次再糾正新句,補一組進本表。
+
+## 內外分界
+
+僅供代理人使用的內部紀錄(例如 `.agent/`、`.remember/` 與內部進度紀錄)可保留
+精確英文術語及既有縮寫。提交至 README、docs、commit、PR 或交付給使用者的內容,
+仍須遵守本規範。內部紀錄的內容要進對外文字時,經過語言校對那一段,不直接複製貼上。
+
+## 校對工作流(v2:兩段式)
+
+輸出書面中文分兩段檢查,不得合併為一次:
+
+1. **技術審查** — 事實、程式路徑、測試證據。此段不管語言。
+2. **語言審查** — 只處理台灣用語、句子完整性與可讀性;**不得改變技術判定**。
+   - 對岸用語:環境有 `zhtw-mcp` 之類工具先跑 lint 列 issue
+   - 代理人速記:grep 清單掃(`守門|打紅|帶紅|零接線|閉環|收乾|打通|錄流|量牆鐘|臨場|誠實邊界`)
+   - 句子自然度:無法機械判定,人工或獨立語言 reviewer 通讀
+
+lint issue 分四類:必改 / 建議改 / false positive(語境誤判,如「一次性 → 拋棄式」、
+「前綴 → 字首」、「通過[pass 意] → 透過」)/ 排版破壞(標點空格刪除、`-` → `~` 數字範圍、
+表格半形 `,` 改全形)。確定需修改的項目可批次替換;邊界案例依既有用詞或使用者偏好處理;
+false positive 與排版類絕不動。完成後使用者肉眼掃補抓字典盲區。
+
+全文詞彙替換前先 grep 既有用詞,對齊目前最常使用的版本,避免引入新詞造成不統一。
+不確定某詞是否台灣常用時,主動標出讓使用者選、不要默默用下去。
+
+## 詞表:對岸用語 → 台灣對應(v1 保留)
+
+| 避免 | 使用 | 說明 |
+|---|---|---|
+| 優化 | 最佳化 | |
+| 數據 / 數據源 | 資料 / 資料來源 | |
+| 用戶 | 使用者 | |
+| 組件 | 元件 | |
+| 健壯性 | 穩健性 / 強固性 | |
+| 通過 [X 方式] | 透過 [X 方式] | 「通過考試 / 通過門檻」這類 pass 意保留「通過」 |
+| 調優 | 調整最佳化 / 調校 | 兩岸都用但對岸高頻,zhtw 字典常沒收錄 |
+| 文件(指 file) | 檔案 | 文件(指 document)兩岸都用 |
+| 視頻 | 影片 | |
+| 軟件 | 軟體 | |
+| 質量 | 品質 | |
+| 項目(指 project) | 專案 | 項目(指 item / 條目)兩岸都用 |
+| 根因 | 原因 | 使用者實際用語習慣 |
+| 灰度(發布) | 分批上線 / canary release | 「灰度」為對岸用語,台灣不通用 |
+| 上報 | 回報 / 開 issue 給上游 | 「上報」偏對岸公文語感 |
+| 回滾 | rollback / 回退 | 工程溝通直接用原文最清楚 |
+| (訊息 / 資料)落地 | 寫入 / 送達 | 「落地」保留給「方案落實」語境 |
+| 體檢(repo 體檢) | 健檢 | 台灣說健康檢查 / 健檢 |
+| ○○窗(停頓窗 / 觀察窗) | ○○期間 / window(原文) | 「窗」單字直譯生硬 |
+| 錯位消費 | 從錯誤的 offset 消費 | 生造詞,直接描述 |
+| 播種(計數器/資料 seed) | seed(原文) | 生造譯名;農業語境的播種不受影響 |
+| 離組 | 離開 group | leave group 直譯生硬 |
+| 懶載入 | 延遲載入 | a7baf5a 補收 |
+| 自動探測 | 自動偵測 | a7baf5a 補收 |
+| 表示圖層 | 呈現層 | a7baf5a 補收 |
+
+## 語感避免類(v1 保留)
+
+- 「動詞+爆」構詞(拉爆 / 打爆 / 捅爆 / 刷爆)— 對岸網路語感
+- 帶政治梗的流行語(開好開滿 / 發大財 / 貨出得去)— 技術文件會觸發政治聯想
+- 中性網路語(一坨 / 超猛 / 神扯 / 爆炸)— 閒聊可用,正式書面避免
+
+**核心原則(使用者明示)**:台灣中文語境沒有合適對應詞時,直接用英文原文並
+附註說明,不要生造中文譯名。
+
+**Why**:共同語言降低溝通摩擦。對岸用語與生造譯名觸發違和感;代理人速記則來自
+模型的脈絡自我增強——一旦某速記在對話早期出現,後續生成傾向沿用並加深它,
+單靠「請用自然中文」的指示每次都要對抗整個上文累積的慣性,所以需要迴圈外的
+固定語言審查段作為打斷點。
+
+**How to apply**:輸出任何書面中文前對照本表與構詞模式;技術內容完成後跑第二段
+語言審查。遇到新的技術詞彙先判斷台灣是否有慣用譯名,沒有就用原文加一句說明。
+使用者再校正新詞或新句時,更新本表。
+
+codex
+本次套用 `git-branch-workflow` 的唯讀審查者規範；審查範圍仍以你指定的 r4→r5 差異為準。專案根目錄沒有 `AGENTS.md`，目前依照本次對話提供的規則進行。
+
+exec
+/bin/zsh -lc 'cat .scratch/profile-id-r5/g5/review-g5-plan-r4.md .scratch/profile-id-r5/g5/g5-plan-approval-r4.md' in /Users/eason/playground/project/bat-mailroom
+exec
+/bin/zsh -lc "sed -n '32,82p' /Users/eason/.codex/memories/MEMORY.md" in /Users/eason/playground/project/bat-mailroom
+exec
+/bin/zsh -lc "sed -n '1,240p' /Users/eason/playground/workflow/git-branch-workflow/git-branch-workflow-draft.md" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+
+# Task Group: bat-mailroom — profile_id 綁定與 G1 計畫審查
+scope: 唯讀審查 r6 的 G1 申請，核定後續 G1 寫入；唯讀審查並核定 BAT profile 綁定計畫第 4 版；基準失敗後依序核准隔離修正與有限診斷重跑。
+applies_to: cwd=/Users/eason/playground/project/bat-mailroom; reuse_rule=審查程序可供類似工作參考；版本、實際工作目錄、證據及授權均為歷史快照，使用前重查。
+
+## Task 1: 唯讀審查 r6 的 G1 申請，核定後續 G1 寫入
+
+### rollout_summary_files
+
+- rollout_summaries/2026-12-03T17-41-03-UKFq-bat_mailroom_g1_approval_review.md (cwd=/Users/eason/playground/project/bat-mailroom, rollout_path=/Users/eason/.codex/sessions/2026/12/04/rollout-2026-12-04T01-41-04-01a23cfe-d69b-7593-bafb-95f535a686c0.jsonl, updated_at=2026-12-03T17:42:12+00:00, thread_id=01a23cfe-d69b-7593-bafb-95f535a686c0)
+
+### keywords
+
+- G0, G1, profile-id, approval-gate, base-tag, git-branch-workflow, readonly-review
+
+## Task 2: 唯讀審查並核定 BAT profile 綁定計畫第 4 版；基準失敗後依序核准隔離修正與有限診斷重跑
+
+### rollout_summary_files
+
+- rollout_summaries/2026-12-03T07-26-07-GwvU-bat_profile_plan_review_and_headless_baseline.md (cwd=/Users/eason/playground/project/bat-mailroom, rollout_path=/Users/eason/.codex/sessions/2026/12/03/rollout-2026-12-03T15-26-08-01a23acb-d889-7c90-9606-f0a93d60013a.jsonl, updated_at=2026-12-03T07:55:39+00:00, thread_id=01a23acb-d889-7c90-9606-f0a93d60013a)
+
+### keywords
+
+- bat-mailroom, profile-id, headless, supported_agents_native, scan_agents_dir, WouldBlock, TimedOut, node-sidecar, read-only-review, SHA-256
+
+## Task 3: 唯讀審查 BAT profile 身分注入實作計畫第 3 版，指出兩項驗證設計缺陷並要求另出第 4 版
+
+### rollout_summary_files
+
+- rollout_summaries/2026-12-03T07-01-55-wDKw-bat_mailroom_profile_binding_plan_r3_review.md (cwd=/Users/eason/playground/project/bat-mailroom, rollout_path=/Users/eason/.codex/sessions/2026/12/03/rollout-2026-12-03T15-01-56-01a23ab5-b152-7830-9c14-b5e26ccb6390.jsonl, updated_at=2026-12-03T07:03:28+00:00, thread_id=01a23ab5-b152-7830-9c14-b5e26ccb6390)
+
+### keywords
+
+- bat-mailroom, profile-id, headless, readonly-review, mutation-testing, remote_server.rs, baseline, SHA-256
+
+## Task 4: 第 2 版 profile 身分綁定實作計畫經唯讀審查後仍需修正，未核准開始實作
+
+### rollout_summary_files
+
+- rollout_summaries/2026-12-03T06-26-06-hWC2-profile_id_binding_plan_r2_readonly_review.md (cwd=/Users/eason/playground/project/bat-mailroom, rollout_path=/Users/eason/.codex/sessions/2026/12/03/rollout-2026-12-03T14-26-07-01a23a94-e76d-7060-8a13-e78db3ecef56.jsonl, updated_at=2026-12-03T06:27:35+00:00, thread_id=01a23a94-e76d-7060-8a13-e78db3ecef56)
+
+### keywords
+
+- profile-id-binding, BAT_PROFILE_ID, Rust, owner-registration, mutation-testing, HeadlessHost, HostContext, readonly-review
+
+## Task 5: 唯讀審查 BAT profile 身分傳遞計畫；核定方向與相容性選項，但要求修訂後再核准實作
+
+### rollout_summary_files
+
+- rollout_summaries/2026-12-03T06-17-38-G2jn-bat_profile_binding_implementation_plan_review.md (cwd=/Users/eason/playground/project/bat-mailroom, rollout_path=/Users/eason/.codex/sessions/2026/12/03/rollout-2026-12-03T14-17-39-01a23a8d-254f-7ea0-b6ad-bc659ab9f259.jsonl, updated_at=2026-12-03T06:19:28+00:00, thread_id=01a23a8d-254f-7ea0-b6ad-bc659ab9f259)
+
+
+ succeeded in 0ms:
+本輪未發現阻擋問題，另有 3 項建議。r3、r4 的 SHA-256 均與指定值相符；結論僅適用指定修改及其連動，不代表 G5 執行核准。
+
+以下方案行號均指 [r4 受審稿](/Users/eason/playground/project/bat-mailroom/workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md)。程式行號均以 `git show` 核對 BAT `3784520e5e36397d1a5e1f70408c1acbc1db4fa4`；Mailroom 指定版本亦已讀取，未重審前輪通過部分。
+
+**問題清單**
+
+| 嚴重度 | 方案行號 | 問題 | 證據 | 建議修法 |
+|---|---|---|---|---|
+| 建議 | 20、83、219 | 將首次啟動時點只歸給 `startSession`，表述過強；但建立本機 Claude terminal 可觸發 sidecar 的操作依據成立。 | `ClaudeAgentPanel.tsx:2428` 在 `:2552` 的 `startSession` 前先呼叫 `getSessionState`；`commands/claude.rs:5028–5051,3497–3504` 顯示該查詢也會進入 `sidecar_call`。 | 改為「建立並掛載本機 Claude 面板會觸發 sidecar；可能在前置 `getSessionState` 時已啟動，`startSession` 亦會經相同啟動機制」。避免寫成 P6 前必然不存在。 |
+| 建議 | 83、516 | 「不送訊息就不會啟動 SDK 子程序」應限於指定 C0 操作，不能概括其他面板操作。 | `claude-session.mjs:146–185` 的確不建 LiveQuery；但 `ClaudeAgentPanel.tsx:2655–2662` 開啟模型清單會呼叫 `getSupportedModels`，後者在 `claude-readonly.mjs:304–315` 建立獨立 SDK query。 | 寫成「本次新建 C0、僅顯示面板且不送訊息的流程，不由 `startSession` 建立 SDK query／bridge」；補明不開模型清單。現有「出現子程序只記錄」可保留。 |
+| 建議 | 225 | 「兩支腳本尚未實際執行」與同段記載 `q-mcp.py` 已跑合成資料案例矛盾。 | 同段明列抽出腳本、執行六例及退出碼。 | 改為「尚未對真實資料執行；`q-mcp.py` 已以合成資料檢查，`q-snapshot.py` 僅做語法檢查」。這些歷史結果本輪未重新驗證。 |
+
+**實際核對且正確的項目**
+
+- **A：修訂範圍符合。** 已檢視完整 `diff -u r3 r4`，各改動均可對應修訂紀錄五項或必要連動，包括 P6、B5、§8.0、停止條件及附錄來源。未發現額外產品需求或非預期操作變更。第19行位置索引應由「(2b)」更正為「(2a)」，不影響實際流程。
+- **B：路徑與 PID 規則一致。** 第516行啟動及比對使用同一完整執行檔路徑；比對限定去除行尾空白後字串全等，排除 host、既有程序及額外參數，且須唯一。找不到、非唯一或字串不符均分類為「環境不可行」，與停止條件一致。
+- **C：H13 主呼叫鏈成立，引用行號相符。**  
+  `ClaudeAgentPanel.tsx:2288–2300,2399,2551–2563` → `host-api.ts:958–965` → `commands/claude.rs:3859,3868–3908` → `:2925–2978` → `:2909–2923` → `:2669–2683` → `:119–128` → bridge `lib.rs:381–390,291–353,507–541`。新增核對的 `host-api.ts` 補足 renderer 到 Tauri command 的對應。
+- **本機／Remote 分流正確。** `commands/claude.rs:152–179` 對本機回傳 `None`，Remote 則轉送並回傳結果；`claude_start_session:3868–3881` 因而不落入 client 本機啟動路徑。這能證明該 Remote 呼叫不啟動 client sidecar，不能外推為整個 Remote 視窗所有功能皆不使用 client sidecar。
+- **指定 Claude `startSession` 不建 LiveQuery／SDK query／bridge。** `claude-session.mjs:112–185` 處理新建 `claude-code` session 狀態；LiveQuery 建立位於 `claude-send.mjs:1204–1258`。上述結論須保留問題清單所述操作範圍。
+- **時序與隔離檢查一致。** B5 分為 P2 的 bundle 核對及 P6 後的執行程序核對，進 V2 前才要求全部成立；B5 與§8.0 均以 host 主程序的 ppid 篩選。V8a 明列 `(2a)→(2b)→(2c)→(2d)`：先辨識主程序、核對資料目錄，再觸發 C0，最後核對 sidecar；全部通過才新增 Remote profile。
+- **C0 等候與停止規則可判定。** 已存在一個 sidecar 時略過觸發，非唯一即停止；觸發後每5秒查詢、最多6次、上限30秒，不送訊息或補做其他觸發。面板掛載、cwd、環境擷取及程序關係尚未實測，已有相應限制與停止處置。
+- **D：P4 補強正確且同步。** 第367–377行安全處理空 args，核對 `type == "stdio"`、`args[0] == "mcp"`，不符以 `STOP:`、退出碼2結束。輸出僅增加指定兩欄，沒有完整 args 或 env；第85行 H15、第217行 P4、第391–393行說明一致，失敗不寫 flag。
+- **E：核定內容一致。** 第103–114行 D1–D8 與核定紀錄相符；第531–536行納入三類解讀及不做 O1。第103行明寫「方案內容，**不是執行核准**」，沒有將核定轉為建置、服務或驗收授權。
+- **F：未發現新增的隔離或停止矛盾。** 修改沒有擴大既有 MCP 設定的移除範圍；仍限本次成功新增 flag、指定 workspace 及獨立 client 資料目錄。實際隔離效果仍待實機證據，不能由文件確認。
+
+**未驗證項目**
+
+本輪未修改任何檔案、未做 Git 寫入或 fetch、未建置、啟動服務或執行測試；未執行方案腳本或語法檢查，也未讀取 `~/.claude.json` 的值。
+
+GUI 掛載時機、多實例啟動、PID／環境擷取、30秒內啟動、C0 實際子程序、MCP 新增與移除、日常資料隔離，以及 V1–V8 實機結果均未驗證。第225行合成案例與紀錄分支保存狀態未獨立複核。`git show` 曾回報系統快取寫入遭沙箱拒絕，但所需原始碼內容均有回傳。
+
+審查結論：通過
+
+# G5 實機驗收方案：第 4 版審查通過與核定紀錄（2026-12-04）
+
+- 受審方案：`profile-id-g5-acceptance-plan-draft-20261204-r4.md`（SHA-256 `9fdf31c957301cf26d485fb629fd419b9da5957b3c24b103e1e7a1e4e83e6989`），原件以原檔名保存於本目錄 `plans/`，未修改
+- 審查者：Codex（`codex exec -s read-only`），第 4 輪，結論「通過」（無阻擋，3 項建議）
+- 檔案 SHA-256：codex-g5-plan-r4-prompt.md `da059959e30f35603a55c3ba13137bb9881d4e298c5264c1bf8bb19d0720f6cd`；review-g5-plan-r4.md `bd151c5cdade350e58cdfddeda64d7377e4014a51eaaaba60c838474b0514fd9`；codex-g5-plan-r4.log `8fb13ce03d0b038f62181af781dc860ecc3d66848465b6024f4a2ef8a6dc3f91`
+- 第 4 輪完整執行 log（`codex-g5-plan-r4.log`）依本次核准納入紀錄分支；第 1–3 輪 log 仍只保存在整合者本機（見 `g5-plan-approval.md`）
+- 前次核定（第 3 版）紀錄：`g5-plan-approval.md`，未修改
+
+## 使用者核定（2026-12-04 12:30，原文）
+
+> 核定 r4 審查通過；三項建議一併出 r5 修正後，做限定範圍複審。G5 仍未核准啟動。
+> 本次重算 r4 SHA-256 為 9fdf31c957301cf26d485fb629fd419b9da5957b3c24b103e1e7a1e4e83e6989，與回報一致；已讀第 4 輪審查紀錄，並抽查相關原始碼。
+> r5 只處理以下內容：
+> sidecar 時點：改為「建立並掛載本機 Claude 面板可觸發 sidecar；可能在前置 getSessionState 時已啟動」。不宣稱 P6 前必然不存在。
+> SDK 子程序限制：將「不啟動 SDK query／bridge」限於指定 C0 操作，明列 C0 不送訊息、不開模型清單。G5 其他受測 Claude terminal 也避免開模型清單，以免增加非目標 query；這是測試操作限制，不是產品限制。原始碼確認模型清單在符合條件時會建立獨立 SDK query，但是否實際干擾 §8.0，目前仍未驗證。
+> 腳本狀態：改為「尚未對真實資料執行；q-mcp.py 已做合成資料檢查，q-snapshot.py 僅做語法檢查」。本輪沒有重跑那些合成案例。
+> 順手修正審查指出的修訂紀錄索引 (2b) → (2a)，不改操作流程。
+> 複審限於 r4→r5 差異、上述措辭與操作限制、必要連動，不重開已通過的產品議題。D1–D8 維持前次核定。完成後回報 r5 雜湊與複審結果，再取得 G5 執行核准。
+> **核准由 Claude 將第 4 輪 prompt、審查紀錄、log，以及本次核定，存入兩個 repo 的 workflow-records，commit 並推送。**保留 r4 原件及其通過紀錄；此授權不包含整合分支、main、建置、服務啟動或 G6。
+> 本次僅做唯讀核對，沒有修改檔案、執行測試或 Git 寫入。
+
+## 狀態
+
+- G5 方案：第 4 版審查通過（已核定）；第 5 版（處理第 4 輪三項建議與索引更正）撰寫後送限定範圍複審
+- G5 執行：未核准（第 5 版複審結果回報後再取得核准）
+- G6：未核准
+
+ succeeded in 0ms:
+# Git 分支與 commit 工作流草案
+
+- 版本：v0.9.1（依第六輪審查修正 4.9 automatic rebase 說明；修訂內容見第 10 節）
+- 日期：2026-11-24
+- 適用：多個 session（人或 AI）平行開發同一個專案、需要跨 session 或換環境接手的情境
+- 用語：本文的「MR」泛指 GitLab merge request 與 GitHub pull request；兩個平台操作上的差異集中在 4.9
+
+## 1. 目標
+
+1. 規劃完成後，互不影響的階段可以用 git worktree 平行開發。
+2. 任何人或新 session 換到新環境後，只靠遠端 repo 和指定的持久紀錄，就能說明目前完成到哪、為什麼這樣做、哪些還沒驗證、下一步怎麼執行。
+3. 追查問題時可以用指令定位到階段，再由階段 commit 與驗證 commit 追查審查與驗證紀錄。
+
+## 2. 核心原則
+
+| 原則 | 內容 |
+|---|---|
+| commit 記錄過去 | 做了什麼、為什麼這樣做 |
+| 交接紀錄記錄未來 | 目前狀態、未完成事項、下一個驗證點，放在跨環境取得得到的位置 |
+| 審查與驗證綁定版本 | 每份審查或驗證結論都對應到確切的 commit SHA |
+| 以階段為單位 squash | 階段分支合併回整合分支時壓成一個 commit；整合分支進 `main` 時保留這些階段 commit（整合驗證紀錄 commit `chore(verify)` 為允許例外） |
+
+### 為什麼歷程要寫在 commit，不能只放在 MR
+
+- MR 的描述、討論串、審查意見、pipeline 結果都存在 GitLab 等平台的資料庫裡，不在 git 物件裡。`git clone`、mirror 到其他 remote、換平台（例如 GitLab 換到 GitHub）時，這些內容都不會跟著 repo 走。
+- 就算在同一個平台內匯出再匯入，MR 編號和網址也可能改變，commit 裡寫的 MR 連結就會失效。
+- 結論寫入已推送、並保留在分支或 tag 可追溯歷史中的 commit，完整取得該歷史（非 shallow clone）後即可閱讀，不需依賴原平台。
+- 因此本規範以 commit 作為歷程依據：要理解一個階段需要的結論（目的、關鍵決策、合併前審查與驗證結論）必須寫進階段 squash commit；合併後的整合驗證結論則以獨立的驗證紀錄 commit 保存。MR、票單只放細節（完整討論、測試輸出），連結失效時不影響理解。
+
+### 歷程保存的承諾範圍
+
+- **開發期間**：保留階段內的細部 commit，用來讓下一個 session 接手。
+- **長期保存**：只保證保留階段成果、關鍵決策、審查與驗證結論，以階段 squash commit 與整合驗證 commit 的內容為準；它引用的 MR 或外部紀錄只當補充。
+- 階段內的細部 commit 在 squash 並刪除階段分支後，**不保證**還找得到（見 4.8、第 8 節）。某次修正的理由如果值得長期追查，必須寫進階段 squash 摘要。
+
+## 3. 分支結構與角色
+
+```
+main
+ └─ feat/<topic>                     整合分支：規劃書、共用契約、各階段 squash commit 與驗證 commit
+     ├─ feat/<topic>-p1-<slug>       階段分支（worktree A）
+     ├─ feat/<topic>-p2-<slug>       階段分支（worktree B）
+     │   └─ fix/<topic>-p2-r1        審查修正分支（必要時才開）
+     └─ feat/<topic>-p3-<slug>       相依階段，前置階段整合並驗證後才建立
+```
+
+命名用連字號 `-` 而不是斜線 `/` 分隔階段：git 不允許 `feat/X` 和 `feat/X/p1` 兩個分支同時存在（已實測：`cannot lock ref ... 已存在`）。
+
+| 角色 | 工作位置 | 職責 |
+|---|---|---|
+| 整合者（一個人或一個 session） | 固定的整合 worktree，只有這裡 checkout `feat/<topic>` | 建立共同起點、核對 SHA 並依序合併階段、執行整合驗證與記錄、合併回 `main` |
+| 階段執行者 | 各自的階段 worktree | 開發、提交審查、維護交接紀錄；**不在**階段 worktree 切換到整合分支 |
+
+同一個分支不能同時在兩個 worktree checkout，所以整合操作必須集中在整合 worktree 進行。
+
+## 4. 流程
+
+**指令區塊的共同規則**（4.5–4.9）：
+- 核對與動作以 `&&` 串接，任一核對不通過，後面的動作不會執行。不用 `|| echo` 這類只印提示的寫法，因為整段仍會回傳成功。
+- 跨區塊的前提以 shell 變數傳遞：區塊開頭先 `unset`，只有核對通過才會設定變數；前一個區塊失敗時變數是空的，下一個區塊的核對就會失敗。所以同一節的區塊要在同一個終端機依序執行。
+- `<驗證指令>` 換成專案的完整驗證（test / lint / build / typecheck），並且直接串在記錄驗證結果的指令前面：驗證失敗就不會留下「驗證通過」的紀錄。
+
+### 4.1 規劃
+
+**為什麼**：所有平行分支要從同一份規劃出發，而且開工前就要判斷哪些階段真的可以平行。
+
+**怎麼做**：
+```bash
+git switch -c feat/<topic> main
+# 撰寫規劃書，定稿後
+git commit -m "docs: <topic> 規劃書定稿"
+git tag <topic>-plan-v1          # 只標記規劃定稿，不作為階段分支起點
+```
+規劃書中每個階段都要列出：
+
+| 欄位 | 說明 |
+|---|---|
+| 範圍 | 負責的檔案／模組 |
+| 前置階段 | 必須先整合並通過 4.6 驗證的階段；沒有就寫「無」 |
+| 共用檔案負責者 | 多個階段都會碰到的檔案由誰修改 |
+| 允許開始條件 | 例如「`<topic>-base-v1` 已建立」或「p1 已整合並通過 4.6」 |
+| 完成條件 | 可以獨立判斷是否達成的驗收條件 |
+
+判斷不了是否互不影響的階段，改成依序進行。
+
+### 4.2 共用契約與共同起點
+
+**為什麼**：git 只偵測得到文字衝突，偵測不到語意衝突。共用契約先定案，平行階段才有一致的依據；共同起點要在契約完成**之後**建立，否則階段分支會漏掉契約。
+
+**怎麼做**（在整合 worktree）：
+```bash
+# interface、DB schema、生成的 mock、lockfile、共用設定等完成並 commit 後
+git tag <topic>-base-v1          # 第一批平行階段的共同起點
+git push origin feat/<topic> <topic>-plan-v1 <topic>-base-v1
+```
+- 各階段只能依賴已定案的契約；需要修改契約時，由整合者在整合分支修改，再通知各階段同步（見 4.3）。
+- 之後每一批新的平行階段開始前，都在整合分支上打新的 `<topic>-base-v<N>`。
+
+### 4.3 階段開發
+
+**為什麼**：每個階段在獨立 worktree 進行，互不干擾；分支推到遠端，換環境也能接手。
+
+**起點規則**：
+- 平行階段：從當批的 `<topic>-base-v<N>` 建立。
+- 相依階段：前置階段整合回 `feat/<topic>` 並通過 4.6 驗證（已留下 `chore(verify)` commit）後，由整合者打新的 base tag，再從該 tag 建立。
+
+**怎麼做**：
+```bash
+git worktree add -b feat/<topic>-p1-<slug> ../<repo>-p1 <topic>-base-v1
+cd ../<repo>-p1
+# 各自安裝相依套件、設定 .env、確認 port / 本機 DB 不衝突
+git push -u origin feat/<topic>-p1-<slug>
+```
+- 階段內的 commit 可以細碎；格式見 5.1。
+- 需要同步整合分支的更新（例如契約修改）時，在階段 worktree 執行：
+  ```bash
+  git fetch origin
+  git merge origin/feat/<topic>
+  ```
+  不用 rebase。階段分支最後會被 squash，merge commit 不會留到整合分支，也不需要 force push。同步後依 4.4 重新確認受影響部分。
+
+worktree 注意事項：
+- 不共用：`node_modules`、venv、`.env`、build 產物，每個 worktree 都要各自準備。
+- 共用：`.git/info/exclude`、hooks（已實測 `info/exclude` 在 worktree 間共用）。
+
+### 4.4 審查與修正
+
+**為什麼**：只寫審查輪次無法知道審查者看的是哪個版本、哪些問題已處理；審查結論必須綁定確切版本，之後的變更才知道要重驗什麼。
+
+**怎麼做**：
+1. 審查紀錄寫在 MR 或其他持久位置，至少包含：
+
+   | 欄位 | 內容 |
+   |---|---|
+   | 基準 SHA | 審查當下目標分支（`feat/<topic>`）的 SHA |
+   | 受審 SHA | 被審查的階段分支 SHA |
+   | 審查結論 | 通過／需修正，及問題清單 |
+   | 驗證結果 | 跑了哪些 test / lint / build，結果如何 |
+   | 未驗證項目 | 沒跑或無法在本機驗證的項目，及原因 |
+
+   完整紀錄可以放在 MR；但合併前的審查與驗證結論和受審 SHA 必須寫進階段 squash commit（5.2），MR 連結只當補充。commit 不貼完整測試輸出。
+2. 修正方式：
+   - 小修正：直接在階段分支 commit，subject 標明對應的審查輪次，例如 `fix: 依審查 r1 修正分頁邊界`。
+   - 審查期間原分支需要凍結，或修正範圍大到需要獨立審查時，才開 `fix/<topic>-p<N>-r<M>`，驗證後合併回**階段分支**，不直接進整合分支。
+3. 重驗規則：審查後只要有新增修正、同步整合分支或解決衝突，都要重新確認受影響部分，並在審查紀錄補上新的受審 SHA。**最後一次審查的受審 SHA 必須等於準備合併的 SHA**，才能進入 4.5。
+
+### 4.5 階段合併（squash）
+
+**為什麼**：階段內的細碎 commit 適合開發中接手，不適合長期保存；壓成一個階段 commit，歷史的單位就跟「一次審查、一次驗證」對齊。合併由整合者在整合 worktree 依序進行，避免多個階段同時改動整合分支。合併前要用指令核對 SHA，核對不通過就不執行合併：如果只靠人看，審查之後才推上來的 commit 會被略過，並在 4.8 刪除分支時失去保存。
+
+**怎麼做**（在整合 worktree，一次只合併一個階段，以下指令在同一個終端機執行）：
+```bash
+unset MERGED_SHA
+git fetch origin
+REVIEWED=<Reviewed-SHA>
+STAGE=origin/feat/<topic>-p1-<slug>
+
+# 1. 閱讀該階段完整歷程
+git log --reverse origin/feat/<topic>.."$REVIEWED"
+
+# 2. 核對通過才 squash 並 commit：遠端階段分支頂端必須等於受審 SHA，整合 worktree 必須乾淨
+test "$(git rev-parse "$STAGE")" = "$REVIEWED" \
+  && test -z "$(git status --porcelain)" \
+  && git merge --squash "$REVIEWED" \
+  && git commit \
+  && MERGED_SHA=$(git rev-parse HEAD)   # git commit 依 5.2 格式撰寫階段 commit
+```
+- 步驟 2 全部通過才會設定 `MERGED_SHA`，4.6 步驟 1 要求 HEAD 等於它，所以 4.5 到 4.6 要在同一個終端機連續執行。走 MR 合併時改由 4.9 的同步核對設定。
+- 步驟 2 的任一條件不成立，後面的指令都不會執行：
+  - 遠端頂端不等於受審 SHA：停止，回到 4.4 審查新版本，取得新的 `Reviewed-SHA` 後再重來。
+  - 整合 worktree 不乾淨：先查明來源再處理，不要直接合併。
+- squash 發生衝突時（`merge --squash` 回傳失敗並列出衝突檔案），不在整合 worktree 解決，因為解決結果沒有 SHA 可以審查：
+  ```bash
+  git reset --merge                # 還原整合 worktree
+  git status --porcelain           # 確認沒有任何輸出
+  ```
+  `merge --squash` 不會建立 `MERGE_HEAD`，所以不能用 `git merge --abort` 取消（已實測：會出現「沒有要終止的合併」）。還原後交回階段執行者：依 4.3 把整合分支 merge 進階段分支並解決衝突 → 依 4.4 重新審查、取得新的 `Reviewed-SHA` → 重新執行 4.5。
+- 目標分支（`feat/<topic>`）自審查基準 SHA 以來如果已合入其他階段，整合者須確認沒有語意衝突；最後由 4.6 的整合驗證把關。
+- 走 MR 合併時，不靠人看畫面比對 SHA，改用平台的 SHA 條件式合併，合併後再同步核對，見 4.9。
+- squash 訊息寫得好不好，決定後人能不能看懂這個階段。必須先讀過階段的完整 log 再寫摘要，可以交給模型整理，但要人工確認。
+- 本機 `merge --squash` 只會產生一個 commit。走 MR 時結果依平台而定：GitHub 只產生一個 squash commit；GitLab 選「Merge commit」時會**另外產生一個 merge commit**（見 4.9）。
+
+### 4.6 整合驗證
+
+**為什麼**：各階段分支的綠燈只代表「各自正確」，「合起來也正確」必須在整合分支上另外驗證。整合測試在 squash commit 建立後才執行，因此驗證結論以獨立的驗證 commit 保存進 git 歷史。驗證 commit 只能記錄結論、不能夾帶任何程式變更，所以驗證前要固定受測 SHA 並確認工作目錄就是這個版本，驗證後再核對一次。
+
+**怎麼做**（在整合 worktree，同一個終端機）：
+```bash
+# 1. 固定受測 SHA：HEAD 是 4.5 或 4.9 核對過的合併結果、工作目錄完全乾淨，才會設定 VERIFY_SHA
+unset VERIFY_SHA
+test -n "${MERGED_SHA:-}" \
+  && test "$(git rev-parse HEAD)" = "$MERGED_SHA" \
+  && test -z "$(git status --porcelain)" \
+  && VERIFY_SHA=$(git rev-parse HEAD) \
+  && echo "OK：受測版本 $VERIFY_SHA"
+
+# 2. 驗證通過才記錄：HEAD 沒變、追蹤中的檔案沒被改動，才建立驗證紀錄 commit；
+#    建立後確認它的 tree 與受測版本相同，才推送
+test -n "${VERIFY_SHA:-}" \
+  && <驗證指令> \
+  && test "$(git rev-parse HEAD)" = "$VERIFY_SHA" \
+  && git diff --quiet HEAD \
+  && git commit --only --allow-empty \
+       -m "chore(verify): <topic>-p<N> 整合驗證通過" \
+       -m "驗證結果：<跑了哪些檢查與結果；未驗證項目>" \
+       --trailer "Validated-SHA: $VERIFY_SHA" \
+       --trailer "Refs: <票號>" \
+       --trailer "Phase: <topic>-p<N>" \
+  && test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$VERIFY_SHA^{tree}")" \
+  && git push origin feat/<topic>
+```
+- 步驟 2 沒有完成推送，就停止並查明原因，不要補建驗證紀錄。tree 核對失敗時，驗證 commit 只在本機、沒有推送，查明後用 `git reset --soft HEAD~1` 撤回。
+- `--allow-empty` 不保證建立的是空 commit：index 有暫存內容時會一起提交（已實測）。實際把關的是建立前的 `git diff --quiet HEAD` 與建立後的 tree 核對；`--only` 不帶路徑時會略過暫存內容（已實測），是多一層保護，模擬腳本拿掉它結果不變。
+- 步驟 1 要求工作目錄完全乾淨，避免殘留檔案影響測試結果；步驟 2 只檢查追蹤中的檔案，驗證產生的未追蹤檔案（例如 coverage 報告）不影響。
+- trailer 必須用 `--trailer` 加入，不能各自用 `-m`：git 只把訊息的最後一個段落當 trailer，每個 `-m` 都會自成一段，結果只有最後一行會被解析（已實測）。
+- 驗證失敗時，**停止合併下一個階段**，從整合分支開 `fix/<topic>-integ-<N>` 修正；修正同樣經 4.5 或 4.9 合併並取得 `MERGED_SHA`，重新通過驗證、留下 `chore(verify)` commit 後，才繼續。
+
+### 4.7 合併回 main
+
+**為什麼**：保留階段 commit 與驗證紀錄 commit，`git log` 看得到階段邊界，`git bisect` 也能定位到是哪個階段引入問題。合併前要驗證「目前的 `main` 加上整合分支」的結果，並把驗證時的 `main` 版本記錄成 `Main-Base`；最後合併前確認本機與遠端的 `main` 都還是這個版本。只用 `git merge --ff-only origin/main` 做不到這點：本機 `main` 如果有額外的 commit，它會顯示「已經是最新的」並保留那些 commit，之後就會連同未驗證的內容一起推上去（已實測）。
+
+**步驟 1：併入最新 main 並驗證**（在整合 worktree，同一個終端機）
+```bash
+# 1a. 記錄 main 基準並併入（不用 rebase，整合分支是共用分支）
+unset MAIN_BASE VERIFY_SHA
+git fetch origin \
+  && test -z "$(git status --porcelain)" \
+  && MAIN_BASE=$(git rev-parse origin/main) \
+  && git merge --no-edit "$MAIN_BASE" \
+  && test -z "$(git status --porcelain)" \
+  && VERIFY_SHA=$(git rev-parse HEAD) \
+  && echo "OK：受測版本 $VERIFY_SHA，main 基準 $MAIN_BASE"
+
+# 1b. 驗證通過才記錄
+test -n "${VERIFY_SHA:-}" && test -n "${MAIN_BASE:-}" \
+  && <驗證指令> \
+  && test "$(git rev-parse HEAD)" = "$VERIFY_SHA" \
+  && git diff --quiet HEAD \
+  && git commit --only --allow-empty \
+       -m "chore(verify): <topic> 合併回 main 前整合驗證通過" \
+
+exec
+/bin/zsh -lc 'diff -u workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md' in /Users/eason/playground/project/bat-mailroom
+ exited 1 in 0ms:
+--- workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md	2026-12-04 12:24:19
++++ workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md	2026-12-04 12:34:47
+@@ -4,20 +4,31 @@
+ 
+ | 項目 | 內容 |
+ |---|---|
+-| 版本 | 第 4 版（草稿）；第 3 版（`profile-id-g5-acceptance-plan-draft-20261204-r3.md`，SHA-256 `b99f27ff…0502521`，未修改）經第 3 輪審查通過（`review-g5-plan-r3.md`）並經使用者核定，本版只處理該輪 3 項建議並納入使用者對 D1–D8 的決定（2026-12-04 12:16 核定，紀錄 `g5-plan-approval.md`，已存入兩邊 `workflow-records` 的 `g5-plan/`）；第 3 版為依 `review-g5-plan-r2.md` 對第 2 版的修訂，第 2 版為依 `review-g5-plan-r1.md` 對第 1 版的修訂（各版原件未修改） |
+-| 狀態 | **草稿，待審；執行未核准。** 本文件只是方案，撰寫時沒有啟動 BAT、Mailroom，沒有建置、沒有跑測試；本版的 Git 寫入只有把前三輪審查紀錄與核定存入 `workflow-records`（使用者核准），沒有動整合分支、`main` |
++| 版本 | 第 5 版（草稿）；第 4 版（`profile-id-g5-acceptance-plan-draft-20261204-r4.md`，SHA-256 `9fdf31c9…e6989`，未修改）經第 4 輪審查通過（`review-g5-plan-r4.md`）並經使用者核定（2026-12-04 12:30），本版只處理該輪 3 項建議與修訂紀錄索引更正，不改操作流程以外的已通過內容；D1–D8 維持前次核定。第 4 版為依第 3 輪審查（`review-g5-plan-r3.md`）3 項建議並納入使用者對 D1–D8 的決定（2026-12-04 12:16 核定，紀錄 `g5-plan-approval.md`，已存入兩邊 `workflow-records` 的 `g5-plan/`）對第 3 版（`profile-id-g5-acceptance-plan-draft-20261204-r3.md`，SHA-256 `b99f27ff…0502521`）的修訂；第 3 版為依 `review-g5-plan-r2.md` 對第 2 版的修訂，第 2 版為依 `review-g5-plan-r1.md` 對第 1 版的修訂（各版原件未修改） |
++| 狀態 | **草稿，待審；執行未核准。** 本文件只是方案，撰寫時沒有啟動 BAT、Mailroom，沒有建置、沒有跑測試；第 4、5 版撰寫期間的 Git 寫入只有把審查紀錄與核定存入 `workflow-records`（使用者核准），沒有動整合分支、`main` |
+ | 前提 | G4 跨 repo 靜態審查已通過（依任務交接）；**G6（合回 `main`）未核准**，本方案不含任何合併或推送 |
+ | 依據 | 實作計畫 `profile-id-binding-impl-plan-draft-20261204-r6.md`（以下簡稱 r6）§0 事實 F1–F20、§3 Review Focus、§5 V1–V8 表與「無法本機自動驗證」、§7 剩餘風險、§8 G5 列；前次真實驗收 `dev-bat-real-acceptance-plan-draft-20261202-r3.md`（以下簡稱 r3）、`dev-bat-real-acceptance-handoff-20261202.md`（結果與核定）、`user-acceptance-plan-draft-20261203-r3.md`（以下簡稱 UA3）、`profile-id-lookup-findings-20261203.md` |
+ | 驗收範圍限制 | macOS、debug 建置的 dev BAT、Claude runtime（`claude-code` preset）、舊通知模式（沿用 r3／UA3 範圍）。結果不外推到 Windows、headless、release 版（見 §9） |
+ 
++### 修訂紀錄（第 4 版 → 第 5 版）
++
++第 4 輪審查結論「通過」不變（無阻擋，3 項建議）；使用者核定（2026-12-04 12:30）限定本版只處理下表各項。第 4 輪「實際核對且正確」的項目、D1–D8 與其他已通過內容未改動。下表第 1、3 項只改措辭與適用範圍；第 2 項新增的「不開模型清單」是測試操作限制（不是產品限制）；第 4 項只更正索引，皆不改操作流程。
++
++| # | 來源 | 第 5 版的處理 | 位置 |
++|---|---|---|---|
++| 1 | 第 4 輪建議 1：sidecar 啟動時點 | 不再把首次啟動只歸給 `startSession`，也不宣稱 P6 前 sidecar 必然不存在。改寫為「建立並掛載本機 Claude 面板可觸發 sidecar；可能在前置 `getSessionState` 時已啟動（`ClaudeAgentPanel.tsx:2428` 在 `:2552` 的 `startSession` 前呼叫；`commands/claude.rs:5028-5051` → `:3497-3504` 經 `sidecar_call`），`startSession` 亦經相同啟動機制」。停止規則與操作順序不變 | §0 修訂紀錄（第 3→4 版）第 2 項、§1（H13 (c)）、§6（P6）、§8 V8a (2c)、附錄 A |
++| 2 | 第 4 輪建議 2：SDK 子程序結論的適用範圍 | 「不啟動 SDK query／bridge」限於本次指定的 C0 操作（只建立並顯示面板，不送訊息、不開模型清單），不概括其他面板操作。原始碼確認：開啟模型清單在符合條件時（面板尚未載入清單、非 Codex／agy session、sidecar 端無有效快取）會呼叫 `getSupportedModels`，建立獨立 SDK query（`ClaudeAgentPanel.tsx:2655-2662`；`claude-readonly.mjs:304-315`，快取判斷 `:236-242`）；該 query 是否實際干擾 §8.0 的子程序判讀**未驗證**。G5 其他受測 Claude terminal 也避免開模型清單，以免增加非目標 query；這是測試操作限制，不是產品限制。「C0 底下出現子程序只記錄、不單獨判失敗」保留 | §1（H13 (c)）、§2.1（第 8 點）、§8.0、§8 V8a (2c)、停止條件、附錄 A |
++| 3 | 第 4 輪建議 3：腳本執行狀態 | 「兩支腳本尚未實際執行」改為「尚未對真實資料執行；`q-mcp.py` 已做合成資料檢查，`q-snapshot.py` 僅做語法檢查」；並註明撰寫第 5 版時**沒有重跑**那些合成案例與語法檢查（引述的是第 4 版撰寫時的結果） | §6.1 |
++| 4 | 第 4 輪審查「實際核對」A 段：修訂紀錄索引 | 修訂紀錄（第 3→4 版）第 1 項位置由「§8 V8a 操作 (2)、(2b)」更正為「(2)、(2a)」（PID 比對位於 (2a)）；不改操作流程 | §0 修訂紀錄（第 3→4 版）第 1 項 |
++
+ ### 修訂紀錄（第 3 版 → 第 4 版）
+ 
+ 第 3 輪審查的結論「通過」不變；使用者限定本版只修改下表 1–3 項，並把 D 項決定寫入。第 3 輪「實際核對且正確」的項目未改動，除下表各項（含其必要連動）外不做其他改動。
+ 
+ | # | 來源 | 第 4 版的處理 | 位置 |
+ |---|---|---|---|
+-| 1 | 第 3 輪建議 1：V8a 路徑表示法 | client 啟動指令改用完整執行檔路徑 `/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（不再用 `./src-tauri/...`）；client 主程序 PID 的比對條件改為 `ps -o args= -p <PID>` 輸出**字串全等**於同一完整路徑，兩處用同一字串 | §8 V8a 操作 (2)、(2b) |
+-| 2 | 第 3 輪建議 2：sidecar 啟動時機（H13） | 刪除「sidecar 於 BAT 啟動後即存在」的假設，改寫 H13：sidecar 首次呼叫才啟動（`bat-agent-bridge/src/lib.rs:3-5,291-353,381-390`）。以原始碼證明「在**本機**視窗建立 Claude Code terminal」會觸發 sidecar 啟動（呼叫鏈見 H13），據此：(a) host 的 sidecar 在 P6 建立 A1 後才存在，B5 的「執行中 sidecar 路徑」檢查從 P2 移到 P6 之後（仍在進 V2 前），並以 ppid＝host 主程序 PID 辨識，避免誤取日常或他人 BAT 的 sidecar；§8.0 找 sidecar 同步改用 ppid；(b) V8a client 端加入前置操作「在 client 本機視窗加 Workspace 並建立 Claude Code terminal C0、不送任何訊息」，並明列順序：先核對 client 主程序資料目錄（隔離）→ 才做觸發操作 → 再找 client sidecar → 4 個 PID 白名單擷取 → 通過才新增 Remote profile。觸發後仍找不到 sidecar 即停止（記為環境不可行），不臨時補做其他操作；面板掛載時機與 C0 的副作用列為限制 | §1（H13）、§3.2（B5、判定時點）、§6（P2、P6）、§8.0 第 1 點、§8 V8a、§11 第 3 層、附錄 A |
++| 1 | 第 3 輪建議 1：V8a 路徑表示法 | client 啟動指令改用完整執行檔路徑 `/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（不再用 `./src-tauri/...`）；client 主程序 PID 的比對條件改為 `ps -o args= -p <PID>` 輸出**字串全等**於同一完整路徑，兩處用同一字串 | §8 V8a 操作 (2)、(2a)（第 5 版更正索引；原誤植為 (2b)） |
++| 2 | 第 3 輪建議 2：sidecar 啟動時機（H13） | 刪除「sidecar 於 BAT 啟動後即存在」的假設，改寫 H13：sidecar 首次呼叫才啟動（`bat-agent-bridge/src/lib.rs:3-5,291-353,381-390`）。以原始碼證明「在**本機**視窗建立 Claude Code terminal」會觸發 sidecar 啟動（呼叫鏈見 H13），據此：(a) host 的 sidecar 不保證在 P6 前存在（第 5 版修正措辭：不宣稱 P6 前必然不存在，見修訂紀錄第 4→5 版第 1 項），B5 的「執行中 sidecar 路徑」檢查從 P2 移到 P6 之後（仍在進 V2 前），並以 ppid＝host 主程序 PID 辨識，避免誤取日常或他人 BAT 的 sidecar；§8.0 找 sidecar 同步改用 ppid；(b) V8a client 端加入前置操作「在 client 本機視窗加 Workspace 並建立 Claude Code terminal C0、不送任何訊息」，並明列順序：先核對 client 主程序資料目錄（隔離）→ 才做觸發操作 → 再找 client sidecar → 4 個 PID 白名單擷取 → 通過才新增 Remote profile。觸發後仍找不到 sidecar 即停止（記為環境不可行），不臨時補做其他操作；面板掛載時機與 C0 的副作用列為限制 | §1（H13）、§3.2（B5、判定時點）、§6（P2、P6）、§8.0 第 1 點、§8 V8a、§11 第 3 層、附錄 A |
+ | 3 | 第 3 輪建議 3：P4 讀回 | `q-mcp.py present` 另檢查 `type == "stdio"`、`args[0] == "mcp"`，不符即 `STOP:`；輸出只增加這兩項（`type` 值與 `args[0]` 值），仍不輸出完整 args 或 `env` | §6.1（`q-mcp.py`、說明）、§6（P4）、§1（H15） |
+ | 4 | 使用者核定 D1–D8 | §2.2 由「預設」改為「核定」：D1 使用者本人執行 GUI／互動輸入並自行判定是否接受，agent 不代判；D2 同意在 pe-integ 建置（接受網路與時間成本）；D3 同意暫增 local MCP 設定，僅依 `mcp-added.flag` 移除；D4 同意第二個 BAT 實例；D5 接受 V8b 以既有 headless 單元測試替代、實機列「未驗證」；D6 維持；D7 不做 O1；D8 沿用 `$G`、已存在即停止不覆寫 | §2.2、§9（V8b 列）、§10（O1） |
+ | 5 | 使用者核定 §9「真實 SDK 子程序以外」 | 接受本方案列的三類解讀，刪除「若原意不同請整合者更正」；其他 runtime 仍依 §9 保留限制，不擴大 G5 | §9 |
+@@ -80,7 +91,7 @@
+ | H10 | 全新資料目錄下，直接執行已建好的執行檔（不經 runner）即可啟動並建立預設資料 | 推測；runner 的 `ensureIsolatedProfile()` 只在 `scripts/run-tauri-dev-local.mjs:143-191` 預先寫入資料 | 無法直接啟動 client → V8a 停止並回報（記為「環境不可行」）。**不改用 runner 重建 client**；若整合者要替代流程（例如以 runner 啟動 client，會再跑 prepare／build，須重做 P2 的建置核對），須另行核准，不在本方案內 |
+ | H11 | `BAT_AGENT_SESSION_ID` 等於 BAT terminal ID | r3 §6 第 2 點當時未查證；UA3 §2 結果顯示 C2 bridge 以其對應，A2 實測 binding 與畫面一致（handoff 結果 A2）。本方案以 profile snapshot 內 terminal id 為準交叉核對 | 不一致即回報 |
+ | H12 | Claude transcript 路徑可由 cwd 推得（`~/.claude/projects/` 下以路徑轉成的資料夾名；例如前次為 `-Users-eason-mailroom-test-20261202-ws`） | 推測，本次 cwd 含 `.scratch`，轉換規則（`.` 是否轉為 `-`）未查證 | transcript 只作補充證據，缺少不影響判定 |
+-| H13 | (a) macOS 上 `ps -E -o command= -p <PID>` 後接 `grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`，可只取出 BAT 程序的這兩個環境變數值；host 與 client 各自的 Tauri 主程序與 sidecar 程序（共 4 個 PID）都能以此取得其必要的鍵（主程序兩個鍵；sidecar 至少 `BAT_SIDECAR_DATA_DIR`，由 `command.env("BAT_SIDECAR_DATA_DIR", …)` 設定並繼承主程序的其他環境，`bat-agent-bridge/src/lib.rs:507-520`）。(b) **sidecar 不是 BAT 啟動時就存在**：bridge 在首次呼叫時才啟動 sidecar（`lib.rs:3-5` 檔頭說明；`call_with_emit` `:381-390` 先呼叫 `ensure_spawned` `:291-353`，後者在沒有存活的 handle 時才呼叫 `spawn_sidecar` `:507`）。(c) **可觸發 sidecar 的操作（原始碼證明）**：在**本機**（非 Remote）視窗建立 Claude Code terminal 時，對話面板掛載即呼叫 `ensureSessionStarted`（`ClaudeAgentPanel.tsx:2288-2300` 掛載 effect；`:2399` 起，新 terminal 無 `sdkSessionId` 時走到 `:2551-2552` 的 `host.claude.startSession`）→ Tauri `claude_start_session`（`commands/claude.rs:3859`；`remote_invoke_for_window` 對本機視窗不轉送，之後 `:3883` 檢查 cwd 為既有目錄、`:3903` dispatch）→ `ClaudeRuntimeRouter::start_session`（`:2925`；非 Codex 時 `:2973-2974` 呼叫 `sidecar_call("claude.startSession", …)`）→ `sidecar_call`（`:2909`）→ `call_sidecar_with_timeout_blocking`（`:2669`）→ `call_with_timeout`（`:119-128`，`state.call_with_emit`）→ `ensure_spawned` → `spawn_sidecar`。`claude.startSession` 只建立 session 狀態、不建 LiveQuery（`claude-session.mjs:146-185`），所以不送訊息就不會啟動 Claude SDK 子程序，也不會啟動 `agent-mailroom mcp` bridge。(d) Remote 視窗的呼叫一律轉送 host（`remote_invoke_for_window`），**不會**啟動 client 自己的 sidecar，因此 V8a 的 client sidecar 必須靠 client 本機視窗的 C0 觸發（§8 V8a (2c)） | (a) 已在撰寫第 2 版時以**非 BAT 程序**（本 session 的 shell 父程序，只取 `HOME=` 一個鍵）實測：`ps -E` 可列出同使用者程序的環境、`grep -o` 能只輸出指定鍵值；**對 BAT 程序（含 Tauri 主程序、sidecar 與其 `BAT_*` 值）未實測**；sidecar 繼承 `BAT_TAURI_DATA_DIR` 為讀碼推測；值含空白時會被截斷（本方案路徑不含空白）。(b)(c)(d) 為讀碼（BAT `3784520e`，撰寫第 4 版時以 `sed`／`grep` 核對行號），**未實測**；限制：面板是否在建立 terminal 後立即掛載（例如 terminal 未被選取時）屬 UI 行為推測；`startSession` 若因 cwd 不存在等原因在 `:3883` 之前失敗，則不會觸發 | **不走任何備援**（`lsof` 開啟檔案路徑不能分別證明主程序與 sidecar 的有效資料目錄，已刪除）。值無法取得 → V8a 記為「環境不可行」；值不符預期、或 host／client 相同 → 記為「不符」；兩者皆立即停止，不新增 Remote profile（§8 V8a）。(c) 的觸發操作做完仍找不到 sidecar（P6 的 host sidecar、V8a (2c) 的 client sidecar）→ 記為「環境不可行」並停止，**不在實機臨時補做其他觸發操作**（例如送訊息、開 Projects 面板），要改觸發方式須先修訂方案再送審 |
++| H13 | (a) macOS 上 `ps -E -o command= -p <PID>` 後接 `grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`，可只取出 BAT 程序的這兩個環境變數值；host 與 client 各自的 Tauri 主程序與 sidecar 程序（共 4 個 PID）都能以此取得其必要的鍵（主程序兩個鍵；sidecar 至少 `BAT_SIDECAR_DATA_DIR`，由 `command.env("BAT_SIDECAR_DATA_DIR", …)` 設定並繼承主程序的其他環境，`bat-agent-bridge/src/lib.rs:507-520`）。(b) **sidecar 不是 BAT 啟動時就存在**：bridge 在首次呼叫時才啟動 sidecar（`lib.rs:3-5` 檔頭說明；`call_with_emit` `:381-390` 先呼叫 `ensure_spawned` `:291-353`，後者在沒有存活的 handle 時才呼叫 `spawn_sidecar` `:507`）。(c) **可觸發 sidecar 的操作（原始碼證明）**：建立並掛載**本機**（非 Remote）視窗的 Claude 對話面板可觸發 sidecar 啟動；sidecar 可能在前置的 `getSessionState` 時就已啟動，不一定由 `startSession` 首次啟動，也**不宣稱 P6 前必然不存在**。面板掛載即呼叫 `ensureSessionStarted`（`ClaudeAgentPanel.tsx:2288-2300` 掛載 effect；`:2399` 起）；其中 `:2428` 先呼叫 `host.claude.getSessionState` → Tauri `claude_get_session_state`（`commands/claude.rs:5028-5051`；本機視窗不轉送）→ `ClaudeRuntimeRouter::session_state`，其中 `:3497-3504` 呼叫 `sidecar_call("claude.getSessionState", …)`，同樣經下列 `sidecar_call` 之後的啟動機制；新 terminal 無 `sdkSessionId` 時再走到 `:2551-2552` 的 `host.claude.startSession`→ Tauri `claude_start_session`（`commands/claude.rs:3859`；`remote_invoke_for_window` 對本機視窗不轉送，之後 `:3883` 檢查 cwd 為既有目錄、`:3903` dispatch）→ `ClaudeRuntimeRouter::start_session`（`:2925`；非 Codex 時 `:2973-2974` 呼叫 `sidecar_call("claude.startSession", …)`）→ `sidecar_call`（`:2909`）→ `call_sidecar_with_timeout_blocking`（`:2669`）→ `call_with_timeout`（`:119-128`，`state.call_with_emit`）→ `ensure_spawned` → `spawn_sidecar`。`claude.startSession` 只建立 session 狀態、不建 LiveQuery（`claude-session.mjs:146-185`）。此結論**只適用於本次指定的 C0 操作**（只建立並顯示面板、不送訊息、不開模型清單）：該流程不由 `startSession` 建立 SDK query／bridge，不概括其他面板操作。例如開啟模型清單在符合條件時（面板尚未載入清單、非 Codex／agy session、sidecar 端無有效快取）會呼叫 `getSupportedModels`，建立獨立 SDK query（`ClaudeAgentPanel.tsx:2655-2662`；`claude-readonly.mjs:236-242,304-315`）；是否實際干擾 §8.0 的子程序判讀未驗證，因此 G5 一律不開模型清單（§2.1 第 8 點，測試操作限制，不是產品限制）。(d) Remote 視窗的呼叫一律轉送 host（`remote_invoke_for_window`），**不會**啟動 client 自己的 sidecar，因此 V8a 的 client sidecar 必須靠 client 本機視窗的 C0 觸發（§8 V8a (2c)） | (a) 已在撰寫第 2 版時以**非 BAT 程序**（本 session 的 shell 父程序，只取 `HOME=` 一個鍵）實測：`ps -E` 可列出同使用者程序的環境、`grep -o` 能只輸出指定鍵值；**對 BAT 程序（含 Tauri 主程序、sidecar 與其 `BAT_*` 值）未實測**；sidecar 繼承 `BAT_TAURI_DATA_DIR` 為讀碼推測；值含空白時會被截斷（本方案路徑不含空白）。(b)(c)(d) 為讀碼（BAT `3784520e`，撰寫第 4 版時以 `sed`／`grep` 核對行號；第 5 版新增的 `getSessionState`、模型清單相關行號以 `git show` 核對），**未實測**；實際由哪一個呼叫首次啟動 sidecar 未知，方案不依賴此點；限制：面板是否在建立 terminal 後立即掛載（例如 terminal 未被選取時）屬 UI 行為推測；`startSession` 若因 cwd 不存在等原因在 `:3883` 之前失敗，則不會經 `startSession` 觸發（前置 `getSessionState` 仍可能已觸發） | **不走任何備援**（`lsof` 開啟檔案路徑不能分別證明主程序與 sidecar 的有效資料目錄，已刪除）。值無法取得 → V8a 記為「環境不可行」；值不符預期、或 host／client 相同 → 記為「不符」；兩者皆立即停止，不新增 Remote profile（§8 V8a）。(c) 的觸發操作做完仍找不到 sidecar（P6 的 host sidecar、V8a (2c) 的 client sidecar）→ 記為「環境不可行」並停止，**不在實機臨時補做其他觸發操作**（例如送訊息、開 Projects 面板），要改觸發方式須先修訂方案再送審 |
+ | H14 | Claude SDK 子程序（claude CLI）是 sidecar（`node … server.mjs`）的子程序，可由 `ps -axo pid,ppid,lstart,comm` 的 ppid 找出，且其啟動環境以 H13 同法可取到 `BAT_AGENT_SESSION_ID`、`BAT_PROFILE_ID` 以對應 terminal | 推測；sidecar 在 `claude-send.mjs:1158-1174` 組 `queryOptions.env`，由 SDK 啟動子程序，但程序樹與對應方式未實測；sidecar 同時服務多個 session，子程序不只一個 | 無法把子程序對應到 A1 → 記為證據不足並停止（§8.0），不以「看起來有重啟」判定 |
+ | H15 | `claude mcp add -s local` 對 `~/.claude.json` 的寫入結構為 `projects["<$G/ws 完整路徑>"].mcpServers["agent-mailroom"] = {type: "stdio", command, args: ["mcp","--url",…,"--state-dir",…], env}` | 以 `jq` 只讀鍵名核對現有 `~/.claude.json` 內既有 MCP 項目：鍵為 `args`／`command`／`env`／`type`，`type` 為 `stdio`（未輸出任何值）；**本次新增項的實際寫入結果與專案節點的路徑鍵（是否為 realpath）未實測**，`q-mcp.py` 同時檢查 `$G/ws` 與其 realpath 兩種鍵；第 4 版起 `present` 模式以程式檢查 `type == "stdio"` 與 `args[0] == "mcp"`（§6.1） | P4 讀回：`q-mcp.py present` 不通過（含 `type` 或 `args[0]` 不符）即停止，不寫 `mcp-added.flag`，由整合者判斷（殘留設定不自動移除，§12）；通過後 A 仍以人工比對輸出 |
+ 
+@@ -96,7 +107,8 @@
+ 4. 各視窗用原生資料夾對話框加入 Workspace（資料夾一律選 `$G/ws`，見 §4）、新增 Claude Code terminal，並在 A 讀 snapshot 前按「Save Current」（準備步驟，每個視窗一次；見 H5、§6 P6）。
+ 5. 對 terminal 內的測試 agent 下指令（§7 的固定措辭）；工具權限確認只按允許並記次數（沿用 UA3 §3.3）。
+ 6. V4a 按 Workspace terminal 標題列的 `⟳`（tooltip `Restart terminal`，`renderer/src/components/MainPanel.tsx:164-170`）；V4b 按對話面板輸入區的 `↻ Reload`（`ClaudeAgentPanel.tsx:6249-6256`）；V5 在輸入框送出 `/clear`（`ClaudeAgentPanel.tsx:3366`）。
+-7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
++7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息、不開模型清單，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
++8. **測試操作限制（第 5 版新增，不是產品限制）**：G5 所有受測 Claude terminal（A1 等各情境 terminal、C0、R1）都不開對話面板的模型清單。原因：開啟模型清單在符合條件時會建立獨立 SDK query（H13 (c)），可能增加非目標的 SDK 子程序；是否實際干擾 §8.0 的子程序判讀未驗證。C0 誤開依 V8a 停止條件處理；其他 terminal 誤開時 A 如實記錄時間並回報整合者，§8.0 判讀時把該時段後新出現、無法對應目標操作的子程序標為「可能為非目標 query」，不據以判通過。
+ 
+ ### 2.2 需要整合者或使用者決定
+ 
+@@ -216,13 +228,13 @@
+ | P3 | U→A | U 執行（TTY 輸入 token）：`cd /Users/eason/playground/project/agent-mailroom-pse-integ && .venv/bin/agent-mailroom serve --port 18865 --database /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/mailroom.sqlite3 --bat-url wss://127.0.0.1:19876 --bat-fingerprint <P2 的值> 2>&1 \| tee /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/serve.log`。A 補 `curl -s http://127.0.0.1:18865/health`、serve 的 PID 與 args（核對 B8） | `evidence/p3-serve.txt`、`serve.log` |
+ | P4 | A | 前提：P0 已通過（含 `q-mcp.py absent` 退出碼 0）。(1) `cd /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws && claude mcp add -s local agent-mailroom -- /Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/agent-mailroom mcp --url http://127.0.0.1:18865 --state-dir /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/sessions`；(2) 讀回：`/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python -I /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/q-mcp.py /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws present`，只輸出必要欄位（`type`、`args[0]`、command、`--url`、`--state-dir` 值），不傾印 `~/.claude.json`（同 r3 S3）；腳本會驗證 `type` 為 `stdio`、`args[0]` 為 `mcp`、command 為 pse-integ 的 `.venv/bin/agent-mailroom`、`--url` 為 `http://127.0.0.1:18865`、`--state-dir` 為 `$G/sessions`，任一不符即 `STOP:` 並停止；H15：實際寫入結構未實測，A 另以人工逐項比對輸出與上述預期；(3) **只有 (1) 退出碼 0、(2) 退出碼 0 且無 `STOP:`、(3) 人工比對無誤時**，寫 `date '+%Y-%m-%dT%H:%M:%S%z' > /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/mcp-added.flag`（內容只含時間；這是 §12 判斷「本次是否新增」的唯一依據）。(1) 已執行但 (2)(3) 失敗 → 停止、不寫 flag，殘留設定不自動移除，列給使用者／整合者手動處理（§12 第 3 點） | `evidence/p4-mcp.txt`、`evidence/mcp-added.flag` |
+ | P5 | A | 建立 `evidence/` 內的工具指令備忘（兩支腳本已在 P0 建立，此處不再寫腳本）（只含下列唯讀查詢，不含 key 原文）：(a) **key_index 查詢**：用 `/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python -I` 以 `sqlite3.connect('file:<$G>/sessions/key_index.sqlite3?mode=ro', uri=True)` 讀 `key_index`（欄位 `room_id, member_name, runtime, profile_id, terminal_id, session_key, last_used_at`，`identity.py:105-117`），在記憶體算 `hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:12]`（`session_key` 是 SQLite TEXT，`identity.py:105-112`，不 encode 會型別錯誤），只輸出前 12 碼（同 r3 §3.1）；(b) **binding 查詢**：`sqlite3 -readonly <$G>/mailroom.sqlite3 "select room_id, profile_id, session_id, workspace, runtime, binding_state, last_error from bat_bindings"`（欄位見 `store.py:69-81`）；(c) **snapshot 查詢**：受測版 profile snapshot 是 version 2，terminal 在 `windows[].terminals[]`（不是頂層 `terminals[]`；`scripts/run-tauri-dev-local.mjs:128-141`、`src-tauri/crates/bat-app-storage/src/window_snapshot.rs:624-639`）。一律用 §6.1 的 `q-snapshot.py`（已於 P0 寫入並檢查語法；Mailroom venv python `-I`、唯讀）跨所有 windows 彙整 `terminals[].id/agentPreset/cwd`；`index.json`（`activeProfileIds`）另以 `cat` 唯讀記錄。**檔案不存在、解析失敗、version 不是 2、或找不到預期 terminal → 記為「證據不足」並停止，不得視為空集合**。以 SQLite 唯讀模式讀 WAL 資料庫可能暫時產生 `-wal`／`-shm`（r3 handoff 附註，推測為讀取所致，最後連線關閉後消失） | `evidence/p5-queries.txt` |
+-| P6 | U→A | U 在主視窗（profile `tauri-dev-local`）建立 Claude Code terminal（preset `claude-code`，Mailroom 只認 `claude-code`／`claude-code-worktree`，`bat.py:17`），接著**先按 Save Current**（準備步驟，只此一次）。A 以 §6.1 的 `q-snapshot.py` 讀 `tauri-dev-local` snapshot（`--new /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws`，P6 預定查詢一次；P6 尚無已知 id，不加 `--known`），記錄新增的 terminal id 為 **A1**；找不到恰好一筆符合者 → 記為「證據不足」並停止，不得補按 Save Current 重試。之後 A 執行 §3.2 B5 (ii)：建立 A1 會經 `startSession` 觸發 host sidecar 首次啟動（H13 (c)），以 ppid＝host 主程序 PID 找出 sidecar 並核對路徑；找不到或不唯一 → 記為「環境不可行」並停止，不補做其他觸發操作 | 併入 V2 證據；B5 (ii) 寫入 `evidence/p2-build.txt` 追加段 |
++| P6 | U→A | U 在主視窗（profile `tauri-dev-local`）建立 Claude Code terminal（preset `claude-code`，Mailroom 只認 `claude-code`／`claude-code-worktree`，`bat.py:17`），接著**先按 Save Current**（準備步驟，只此一次）。A 以 §6.1 的 `q-snapshot.py` 讀 `tauri-dev-local` snapshot（`--new /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws`，P6 預定查詢一次；P6 尚無已知 id，不加 `--known`），記錄新增的 terminal id 為 **A1**；找不到恰好一筆符合者 → 記為「證據不足」並停止，不得補按 Save Current 重試。之後 A 執行 §3.2 B5 (ii)：建立並掛載 A1 的本機 Claude 面板可觸發 host sidecar（可能在前置 `getSessionState` 時已啟動，`startSession` 亦經相同啟動機制；不假設 P6 前必然不存在，H13 (c)），以 ppid＝host 主程序 PID 找出 sidecar 並核對路徑；找不到或不唯一 → 記為「環境不可行」並停止，不補做其他觸發操作 | 併入 V2 證據；B5 (ii) 寫入 `evidence/p2-build.txt` 追加段 |
+ 
+ ### 6.1 唯讀查詢腳本（P0 建立並檢查；P0、P4、P5、各情境與 §12 使用）
+ 
+ **路徑簡寫（僅限本文書寫）**：`$G`＝`/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5`；`$PY`＝`/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python`。實際執行時一律展開為完整路徑，不依賴 shell 變數。
+ 
+-兩支腳本**在 P0 步驟 (3)**（`$G` 與 `evidence/` 建立之後、第一次使用之前）由 A 以 Write 工具逐字寫入 `$G/evidence/q-snapshot.py`、`$G/evidence/q-mcp.py`，並用 `$PY -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" <腳本完整路徑>` 做語法檢查；不通過即停止並回報整合者（不自行改寫語意）。兩者只用標準函式庫，只讀檔、不寫入任何 BAT／Claude 資料，輸出已限縮為必要欄位。**兩支腳本尚未實際執行**（撰寫第 4 版時對下列兩個程式碼區塊重新做 `ast.parse` 語法檢查，通過；另把 `q-mcp.py` 逐字抽出，以 `HOME` 指向 `.scratch/profile-id-r5/g5/r4-check/home` 的**合成** `.claude.json`（未讀取真實 `~/.claude.json`）跑 6 例：`present` 模式 `type=stdio`＋`args[0]=mcp` → `OK`、退出碼 0；`type=sse`、缺 `type`（null）→ `STOP: type mismatch`；`args[0]=serve`、args 不含子命令 → `STOP: args[0] mismatch`；`absent` 模式遇同名鍵 → `STOP: same-name key already exists`，以上 STOP 退出碼皆 2，輸出皆不含 `env`。對真實 `~/.claude.json` 與 `q-snapshot.py` 的行為仍未實測，列為未驗證）。
++兩支腳本**在 P0 步驟 (3)**（`$G` 與 `evidence/` 建立之後、第一次使用之前）由 A 以 Write 工具逐字寫入 `$G/evidence/q-snapshot.py`、`$G/evidence/q-mcp.py`，並用 `$PY -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" <腳本完整路徑>` 做語法檢查；不通過即停止並回報整合者（不自行改寫語意）。兩者只用標準函式庫，只讀檔、不寫入任何 BAT／Claude 資料，輸出已限縮為必要欄位。**兩支腳本尚未對真實資料執行；`q-mcp.py` 已做合成資料檢查，`q-snapshot.py` 僅做語法檢查**（以下為撰寫第 4 版時的結果，撰寫第 5 版時沒有重跑：對下列兩個程式碼區塊重新做 `ast.parse` 語法檢查，通過；另把 `q-mcp.py` 逐字抽出，以 `HOME` 指向 `.scratch/profile-id-r5/g5/r4-check/home` 的**合成** `.claude.json`（未讀取真實 `~/.claude.json`）跑 6 例：`present` 模式 `type=stdio`＋`args[0]=mcp` → `OK`、退出碼 0；`type=sse`、缺 `type`（null）→ `STOP: type mismatch`；`args[0]=serve`、args 不含子命令 → `STOP: args[0] mismatch`；`absent` 模式遇同名鍵 → `STOP: same-name key already exists`，以上 STOP 退出碼皆 2，輸出皆不含 `env`。對真實 `~/.claude.json` 與 `q-snapshot.py` 的行為仍未實測，列為未驗證）。
+ 
+ **`q-snapshot.py`（snapshot 查詢；version 2，terminal 在 `windows[].terminals[]`）**
+ 
+@@ -416,7 +428,7 @@
+ 
+ ### 8.0 操作完成證據門檻（V4a、V4b、V5 共用）
+ 
+-只讀到相同的 env 值，不能證明 Restart／Reload／`/clear` 真的發生（沒重啟的 session 也會讀到同樣的值）。因此每個操作前後，A 分開記錄下列三類，並先判定「操作確實完成」，才可用 R-ENV 的值作為該情境的結論。**判定時點依各操作「何時才建立新 SDK 子程序」而不同**（見下表）：Restart 與 `/clear` 只重設 session 狀態，新 query 與 SDK 子程序要等下一次送訊息才建立，所以必須先送 R-ENV 再核對；Reload 在操作內就重建 query，完成後即可核對。
++只讀到相同的 env 值，不能證明 Restart／Reload／`/clear` 真的發生（沒重啟的 session 也會讀到同樣的值）。因此每個操作前後，A 分開記錄下列三類，並先判定「操作確實完成」，才可用 R-ENV 的值作為該情境的結論。**判定時點依各操作「何時才建立新 SDK 子程序」而不同**（見下表）：Restart 與 `/clear` 只重設 session 狀態，新 query 與 SDK 子程序要等下一次送訊息才建立，所以必須先送 R-ENV 再核對；Reload 在操作內就重建 query，完成後即可核對。受測 terminal 一律不開模型清單（§2.1 第 8 點；測試操作限制，避免另建非目標 SDK query 混入子程序判讀，實際是否干擾未驗證）。
+ 
+ 1. **SDK 子程序（claude CLI 子程序）**：以 B5 (ii) 的方法（`ps -axo pid,ppid,args | grep server.mjs`，取 ppid＝host 主程序 PID 者）找 host sidecar PID，再以 `ps -axo pid,ppid,lstart,comm` 找其子程序（H14）；對每個候選以 H13 同法只取白名單環境（`ps -E -o command= -p <PID> | grep -o -E '(BAT_AGENT_SESSION_ID|BAT_PROFILE_ID)=[^ ]*'`），留下 `BAT_AGENT_SESSION_ID` 等於該 terminal id 者，記錄其 PID 與 `lstart`（啟動時間）。sidecar 同時服務多個 session，必須靠這個環境值對應到 A1，不得用「最新的子程序」猜。
+ 2. **bridge PID**：該 SDK 子程序底下的 `agent-mailroom mcp`（可執行檔在 `agent-mailroom-pse-integ/.venv/bin/`、`--state-dir` 在 `$G/sessions`）的 PID、ppid、`lstart`。
+@@ -513,10 +525,10 @@
+ 
+ | 項 | 內容 |
+ |---|---|
+-| 操作 | **順序固定：(1)→(2)→(2a)→(2b)→(2c)→(2d)→(3) 之後**；(2b) 隔離核對在 (2c) 觸發操作之前，(2d) 全部通過之前不新增 Remote profile。路徑簡寫：`$BATEXE`＝`/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（僅限本文書寫；指令與比對一律展開為這個完整路徑，兩處用同一字串）。(1) A 記錄既有 BAT 行程清單（`ps -axo pid,ppid,lstart,args \| grep -i BetterAgentTerminal \| grep -v grep`）。(2) U 在新終端機以獨立資料目錄、**完整執行檔路徑**啟動 client：`cd /Users/eason/playground/external/better-agent-terminal-pe-integ && BAT_TAURI_DATA_DIR=/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/bat-client-data BAT_SIDECAR_DATA_DIR=/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/bat-client-data /Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（H10；不重建，沿用 P2 的產物，不改版本號，不加任何參數）。A 確認日常 BAT 視窗未被聚焦；若無法直接啟動 client，V8a 停止並回報（H10，記為「環境不可行」），不改用 runner 重建。(2a) **找主程序 PID**（找不到或不唯一都算「無法取得」）：host 主程序 PID＝B6 的 19876 listener；client 主程序 PID＝`ps -axo pid,ppid,lstart,args \| grep BetterAgentTerminal \| grep -v grep` 的候選中，PID 不等於 host 主程序 PID、不在 P0 (7)／步驟 (1) 既有清單中，且 `ps -o args= -p <PID>` 的輸出（去除行尾空白）**字串全等**於 `$BATEXE` 完整路徑者（須恰好一個；`ps` 若顯示相對路徑或多了參數，即不符合，記為「無法取得」，不放寬比對）。(2b) **主程序資料目錄核對（隔離檢查，先於任何 client 內操作）**：對 host、client 兩個主程序各執行一次 `ps -E -o command= -p <PID> \| grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`（輸出直接進證據檔，不先寫入含完整環境的暫存檔）。主程序兩個鍵都必須出現；host 皆為 `$G/bat-data`、client 皆為 `$G/bat-client-data`。不通過依下方分類停止，**不做 (2c)**。(2c) **觸發 client sidecar（H13 (c)，原始碼證明的唯一觸發操作）**：A 先查 `ps -axo pid,ppid,args \| grep server.mjs \| grep -v grep` 中 ppid＝client 主程序 PID 的數量：0 → 進行觸發；1 → 記錄「觸發前已存在」，略過觸發；2 以上 → 記為「無法取得」並停止。觸發操作：U 在 client **本機主視窗**（不是 Remote 視窗）以原生資料夾對話框加入 Workspace（資料夾 `$G/ws`），建立一個 Claude Code terminal **C0**（preset `claude-code`），確認對話面板已顯示且無錯誤；**C0 不送任何訊息**、不建立其他 terminal。依 H13 (c)，面板掛載會經 `startSession` 啟動 client sidecar，但不建 LiveQuery，所以不會啟動 Claude SDK 子程序或 `agent-mailroom mcp` bridge。U 回報面板已顯示後，A 以同一查詢找 ppid＝client 主程序 PID 的 `server.mjs`，預定等候上限 30 秒（每 5 秒查一次、最多 6 次；這是等候程序啟動，不是重做操作）；仍找不到或不唯一 → 記為「環境不可行」並停止，**不臨時補做其他觸發操作**（不送訊息、不開 Projects 面板、不重建 C0）。A 另記錄 client sidecar 底下是否有子程序（預期沒有；有則如實記錄，不單獨判失敗）。(2d) **sidecar 資料目錄核對**：host sidecar PID 以 B5 (ii) 方法重新取得（ppid＝host 主程序 PID，須恰好一個）；client sidecar PID 取自 (2c)。對兩者各執行一次與 (2b) 相同的白名單擷取。sidecar 至少要有 `BAT_SIDECAR_DATA_DIR`；host sidecar 出現的鍵皆為 `$G/bat-data`，client sidecar 皆為 `$G/bat-client-data`。**(2b)／(2c)／(2d) 的分類**：(i) PID 找不到或不唯一、`ps -E` 無輸出、缺必要鍵 → 立即停止，V8a 記為「**環境不可行**」；(ii) 任一值不符預期，或 host 與 client 的資料目錄值相同 → 立即停止，V8a 記為「**不符**」。兩類都**不走任何備援**（沒有 `lsof` 或其他替代取值），不新增 Remote profile。通過條件：4 個 PID 皆取得必要鍵、值皆符合預期、且 host 與 client 不同；通過後才進行 (3)。(3) U 在 client 的 Profiles 面板 `+ Remote`，貼 `wss://127.0.0.1:19876?token=<host token>&fp=<host fingerprint>`（token 由 host 的 Settings → Remote Access 取得，不寫入證據），Fetch profiles，選 `profile-b`，Create，點該列開遠端視窗。(4) U 在該遠端視窗建 Claude Code terminal **R1**（實際 session 在 host 上，cwd 須為 `$G/ws`）。(5) A 記錄 `lsof -nP -iTCP:19876` 顯示 client 行程與 host 之間的連線；讀 `$G/bat-client-data/profiles/index.json` 取得 alias 的 id 與 `remoteProfileId`。(6) U 對 R1 下 R-ENV |
++| 操作 | **順序固定：(1)→(2)→(2a)→(2b)→(2c)→(2d)→(3) 之後**；(2b) 隔離核對在 (2c) 觸發操作之前，(2d) 全部通過之前不新增 Remote profile。路徑簡寫：`$BATEXE`＝`/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（僅限本文書寫；指令與比對一律展開為這個完整路徑，兩處用同一字串）。(1) A 記錄既有 BAT 行程清單（`ps -axo pid,ppid,lstart,args \| grep -i BetterAgentTerminal \| grep -v grep`）。(2) U 在新終端機以獨立資料目錄、**完整執行檔路徑**啟動 client：`cd /Users/eason/playground/external/better-agent-terminal-pe-integ && BAT_TAURI_DATA_DIR=/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/bat-client-data BAT_SIDECAR_DATA_DIR=/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/bat-client-data /Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（H10；不重建，沿用 P2 的產物，不改版本號，不加任何參數）。A 確認日常 BAT 視窗未被聚焦；若無法直接啟動 client，V8a 停止並回報（H10，記為「環境不可行」），不改用 runner 重建。(2a) **找主程序 PID**（找不到或不唯一都算「無法取得」）：host 主程序 PID＝B6 的 19876 listener；client 主程序 PID＝`ps -axo pid,ppid,lstart,args \| grep BetterAgentTerminal \| grep -v grep` 的候選中，PID 不等於 host 主程序 PID、不在 P0 (7)／步驟 (1) 既有清單中，且 `ps -o args= -p <PID>` 的輸出（去除行尾空白）**字串全等**於 `$BATEXE` 完整路徑者（須恰好一個；`ps` 若顯示相對路徑或多了參數，即不符合，記為「無法取得」，不放寬比對）。(2b) **主程序資料目錄核對（隔離檢查，先於任何 client 內操作）**：對 host、client 兩個主程序各執行一次 `ps -E -o command= -p <PID> \| grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`（輸出直接進證據檔，不先寫入含完整環境的暫存檔）。主程序兩個鍵都必須出現；host 皆為 `$G/bat-data`、client 皆為 `$G/bat-client-data`。不通過依下方分類停止，**不做 (2c)**。(2c) **觸發 client sidecar（H13 (c)，原始碼證明的唯一觸發操作）**：A 先查 `ps -axo pid,ppid,args \| grep server.mjs \| grep -v grep` 中 ppid＝client 主程序 PID 的數量：0 → 進行觸發；1 → 記錄「觸發前已存在」，略過觸發；2 以上 → 記為「無法取得」並停止。觸發操作：U 在 client **本機主視窗**（不是 Remote 視窗）以原生資料夾對話框加入 Workspace（資料夾 `$G/ws`），建立一個 Claude Code terminal **C0**（preset `claude-code`），確認對話面板已顯示且無錯誤；**C0 不送任何訊息、不開模型清單**、不建立其他 terminal。依 H13 (c)，建立並掛載本機 Claude 面板可觸發 client sidecar（可能在前置 `getSessionState` 時已啟動，`startSession` 亦經相同啟動機制）；本次指定的 C0 流程（只顯示面板、不送訊息、不開模型清單）不由 `startSession` 建立 SDK query／bridge，此結論不概括其他面板操作。U 回報面板已顯示後，A 以同一查詢找 ppid＝client 主程序 PID 的 `server.mjs`，預定等候上限 30 秒（每 5 秒查一次、最多 6 次；這是等候程序啟動，不是重做操作）；仍找不到或不唯一 → 記為「環境不可行」並停止，**不臨時補做其他觸發操作**（不送訊息、不開 Projects 面板、不重建 C0）。A 另記錄 client sidecar 底下是否有子程序（預期沒有；有則如實記錄，不單獨判失敗）。(2d) **sidecar 資料目錄核對**：host sidecar PID 以 B5 (ii) 方法重新取得（ppid＝host 主程序 PID，須恰好一個）；client sidecar PID 取自 (2c)。對兩者各執行一次與 (2b) 相同的白名單擷取。sidecar 至少要有 `BAT_SIDECAR_DATA_DIR`；host sidecar 出現的鍵皆為 `$G/bat-data`，client sidecar 皆為 `$G/bat-client-data`。**(2b)／(2c)／(2d) 的分類**：(i) PID 找不到或不唯一、`ps -E` 無輸出、缺必要鍵 → 立即停止，V8a 記為「**環境不可行**」；(ii) 任一值不符預期，或 host 與 client 的資料目錄值相同 → 立即停止，V8a 記為「**不符**」。兩類都**不走任何備援**（沒有 `lsof` 或其他替代取值），不新增 Remote profile。通過條件：4 個 PID 皆取得必要鍵、值皆符合預期、且 host 與 client 不同；通過後才進行 (3)。(3) U 在 client 的 Profiles 面板 `+ Remote`，貼 `wss://127.0.0.1:19876?token=<host token>&fp=<host fingerprint>`（token 由 host 的 Settings → Remote Access 取得，不寫入證據），Fetch profiles，選 `profile-b`，Create，點該列開遠端視窗。(4) U 在該遠端視窗建 Claude Code terminal **R1**（實際 session 在 host 上，cwd 須為 `$G/ws`）。(5) A 記錄 `lsof -nP -iTCP:19876` 顯示 client 行程與 host 之間的連線；讀 `$G/bat-client-data/profiles/index.json` 取得 alias 的 id 與 `remoteProfileId`。(6) U 對 R1 下 R-ENV |
+ | 預期 | `BAT_PROFILE_ID=profile-b`（host 上被選 profile 的 id，`profile_context.rs:342`），**不等於** client 的 alias id，也不是 `default`；`lsof` 看得到 client 到 19876 的連線，證明經過 Remote Access |
+ | 證據 | `evidence/v8a.txt`：client／host 的 PID 與 `ps -o args=`（不含環境）、(2b)／(2d) 的白名單輸出（4 個 PID 各自的資料目錄值：host 主程序／sidecar、client 主程序／sidecar）、(2c) 觸發前 client sidecar 數量、是否進行 C0 觸發、C0 面板顯示時間、找到 client sidecar 的查詢次數與時間、client sidecar 底下是否有子程序、`lsof` 輸出、alias id 與 `remoteProfileId`、R1 的 R-ENV、操作畫面描述（不含 token）。fingerprint 可保存 |
+-| 停止條件 | (2a)–(2d) 核對：值無法取得（找不到或不唯一的 PID、client 主程序 args 與完整路徑不全等、無輸出、缺必要鍵）→ 立即停止，記為「V8a 環境不可行」；(2b) 不通過時不做 (2c)；(2c) 觸發後 30 秒內找不到 client sidecar 或不唯一 → 記為「V8a 環境不可行」並停止，不臨時補做其他觸發操作；C0 誤送訊息 → 停止並回報（超出方案）；值不符預期，或 host 與 client 相同 → 立即停止，記為「V8a 不符」；兩者都不走備援、不新增 Remote profile；R1 的值缺、為 alias id、為 `default` 或其他非 `profile-b` 的值 → 情境不符；client 無法啟動或無法連線（H9、H10）→ 記為「V8a 環境不可行」，保留證據並回報，不改程式、不放寬隔離（不改用日常 BAT 當 client）；若第二個 BAT 啟動時日常視窗被聚焦或日常資料變動，觸發 §11 全域條件 |
++| 停止條件 | (2a)–(2d) 核對：值無法取得（找不到或不唯一的 PID、client 主程序 args 與完整路徑不全等、無輸出、缺必要鍵）→ 立即停止，記為「V8a 環境不可行」；(2b) 不通過時不做 (2c)；(2c) 觸發後 30 秒內找不到 client sidecar 或不唯一 → 記為「V8a 環境不可行」並停止，不臨時補做其他觸發操作；C0 誤送訊息或誤開模型清單 → 停止並回報（超出方案）；值不符預期，或 host 與 client 相同 → 立即停止，記為「V8a 不符」；兩者都不走備援、不新增 Remote profile；R1 的值缺、為 alias id、為 `default` 或其他非 `profile-b` 的值 → 情境不符；client 無法啟動或無法連線（H9、H10）→ 記為「V8a 環境不可行」，保留證據並回報，不改程式、不放寬隔離（不改用日常 BAT 當 client）；若第二個 BAT 啟動時日常視窗被聚焦或日常資料變動，觸發 §11 全域條件 |
+ 
+ ## 9. 尚未驗證／本方案不涵蓋
+ 
+@@ -577,7 +589,8 @@
+ | profile snapshot version 2、terminal 在 `windows[].terminals[]` | BAT `scripts/run-tauri-dev-local.mjs:128-141`；`src-tauri/crates/bat-app-storage/src/window_snapshot.rs:624-639` |
+ | Reload 重建 SDK query；`/clear` 的 `resetSession` | BAT `node-sidecar/src/handlers/claude-send.mjs:1291-1370`（`ensureLiveQuery` `:1204-1258`、`new LiveQuery` `:1241`）；`node-sidecar/src/handlers/claude-session.mjs:688-707`（`claude.startSession` 註冊於 `:112`，建立 session 狀態段落 `:146-185`，不建 LiveQuery） |
+ | sidecar 程序的資料目錄環境變數 | BAT `src-tauri/crates/bat-agent-bridge/src/lib.rs:519-520`（`command.env("BAT_SIDECAR_DATA_DIR", dir)`）；讀取端 `node-sidecar` `data-paths.mjs:14-17`；Tauri 端 `app_data.rs:63-67` |
+-| sidecar 首次呼叫才啟動；本機視窗建立 Claude Code terminal 觸發啟動的呼叫鏈（H13） | BAT `src-tauri/crates/bat-agent-bridge/src/lib.rs:3-5,291-353,381-390,507-520`；`renderer/src/components/ClaudeAgentPanel.tsx:2288-2300,2399,2551-2552`；`src-tauri/src/commands/claude.rs:119-128,2669-2683,2909-2923,2925,2973-2974,3859,3868-3883,3903` |
++| sidecar 首次呼叫才啟動；建立並掛載本機 Claude 面板可觸發啟動的呼叫鏈（含前置 `getSessionState`）（H13） | BAT `src-tauri/crates/bat-agent-bridge/src/lib.rs:3-5,291-353,381-390,507-520`；`renderer/src/components/ClaudeAgentPanel.tsx:2288-2300,2399,2428,2551-2552`；`src-tauri/src/commands/claude.rs:119-128,2669-2683,2909-2923,2925,2973-2974,3497-3504,3859,3868-3883,3903,5028-5051` |
++| 模型清單建立獨立 SDK query（H13 (c) 適用範圍、§2.1 第 8 點測試操作限制） | BAT `renderer/src/components/ClaudeAgentPanel.tsx:2655-2662`；`node-sidecar/src/handlers/claude-readonly.mjs:236-242,304-315` |
+ | instance identifier 依資料目錄雜湊改寫 | BAT `src-tauri/src/app_data.rs:24-48`、`lib.rs:162-165` |
+ | 啟動參數 `--profile`、`handle_second_instance`、`app_open_new_instance` | BAT `src-tauri/src/commands/app.rs:368-395,512-540,689-735` |
+ | 視窗項目帶 profile、建立項目、live 視窗判斷 | BAT `src-tauri/src/window_registry.rs:221-253,815-849` |
+
+exec
+/bin/zsh -lc 'diff -u workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md' in /Users/eason/playground/project/bat-mailroom
+ exited 1 in 0ms:
+--- workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md	2026-12-04 12:24:19
++++ workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md	2026-12-04 12:34:47
+@@ -4,20 +4,31 @@
+ 
+ | 項目 | 內容 |
+ |---|---|
+-| 版本 | 第 4 版（草稿）；第 3 版（`profile-id-g5-acceptance-plan-draft-20261204-r3.md`，SHA-256 `b99f27ff…0502521`，未修改）經第 3 輪審查通過（`review-g5-plan-r3.md`）並經使用者核定，本版只處理該輪 3 項建議並納入使用者對 D1–D8 的決定（2026-12-04 12:16 核定，紀錄 `g5-plan-approval.md`，已存入兩邊 `workflow-records` 的 `g5-plan/`）；第 3 版為依 `review-g5-plan-r2.md` 對第 2 版的修訂，第 2 版為依 `review-g5-plan-r1.md` 對第 1 版的修訂（各版原件未修改） |
+-| 狀態 | **草稿，待審；執行未核准。** 本文件只是方案，撰寫時沒有啟動 BAT、Mailroom，沒有建置、沒有跑測試；本版的 Git 寫入只有把前三輪審查紀錄與核定存入 `workflow-records`（使用者核准），沒有動整合分支、`main` |
++| 版本 | 第 5 版（草稿）；第 4 版（`profile-id-g5-acceptance-plan-draft-20261204-r4.md`，SHA-256 `9fdf31c9…e6989`，未修改）經第 4 輪審查通過（`review-g5-plan-r4.md`）並經使用者核定（2026-12-04 12:30），本版只處理該輪 3 項建議與修訂紀錄索引更正，不改操作流程以外的已通過內容；D1–D8 維持前次核定。第 4 版為依第 3 輪審查（`review-g5-plan-r3.md`）3 項建議並納入使用者對 D1–D8 的決定（2026-12-04 12:16 核定，紀錄 `g5-plan-approval.md`，已存入兩邊 `workflow-records` 的 `g5-plan/`）對第 3 版（`profile-id-g5-acceptance-plan-draft-20261204-r3.md`，SHA-256 `b99f27ff…0502521`）的修訂；第 3 版為依 `review-g5-plan-r2.md` 對第 2 版的修訂，第 2 版為依 `review-g5-plan-r1.md` 對第 1 版的修訂（各版原件未修改） |
++| 狀態 | **草稿，待審；執行未核准。** 本文件只是方案，撰寫時沒有啟動 BAT、Mailroom，沒有建置、沒有跑測試；第 4、5 版撰寫期間的 Git 寫入只有把審查紀錄與核定存入 `workflow-records`（使用者核准），沒有動整合分支、`main` |
+ | 前提 | G4 跨 repo 靜態審查已通過（依任務交接）；**G6（合回 `main`）未核准**，本方案不含任何合併或推送 |
+ | 依據 | 實作計畫 `profile-id-binding-impl-plan-draft-20261204-r6.md`（以下簡稱 r6）§0 事實 F1–F20、§3 Review Focus、§5 V1–V8 表與「無法本機自動驗證」、§7 剩餘風險、§8 G5 列；前次真實驗收 `dev-bat-real-acceptance-plan-draft-20261202-r3.md`（以下簡稱 r3）、`dev-bat-real-acceptance-handoff-20261202.md`（結果與核定）、`user-acceptance-plan-draft-20261203-r3.md`（以下簡稱 UA3）、`profile-id-lookup-findings-20261203.md` |
+ | 驗收範圍限制 | macOS、debug 建置的 dev BAT、Claude runtime（`claude-code` preset）、舊通知模式（沿用 r3／UA3 範圍）。結果不外推到 Windows、headless、release 版（見 §9） |
+ 
++### 修訂紀錄（第 4 版 → 第 5 版）
++
++第 4 輪審查結論「通過」不變（無阻擋，3 項建議）；使用者核定（2026-12-04 12:30）限定本版只處理下表各項。第 4 輪「實際核對且正確」的項目、D1–D8 與其他已通過內容未改動。下表第 1、3 項只改措辭與適用範圍；第 2 項新增的「不開模型清單」是測試操作限制（不是產品限制）；第 4 項只更正索引，皆不改操作流程。
++
++| # | 來源 | 第 5 版的處理 | 位置 |
++|---|---|---|---|
++| 1 | 第 4 輪建議 1：sidecar 啟動時點 | 不再把首次啟動只歸給 `startSession`，也不宣稱 P6 前 sidecar 必然不存在。改寫為「建立並掛載本機 Claude 面板可觸發 sidecar；可能在前置 `getSessionState` 時已啟動（`ClaudeAgentPanel.tsx:2428` 在 `:2552` 的 `startSession` 前呼叫；`commands/claude.rs:5028-5051` → `:3497-3504` 經 `sidecar_call`），`startSession` 亦經相同啟動機制」。停止規則與操作順序不變 | §0 修訂紀錄（第 3→4 版）第 2 項、§1（H13 (c)）、§6（P6）、§8 V8a (2c)、附錄 A |
++| 2 | 第 4 輪建議 2：SDK 子程序結論的適用範圍 | 「不啟動 SDK query／bridge」限於本次指定的 C0 操作（只建立並顯示面板，不送訊息、不開模型清單），不概括其他面板操作。原始碼確認：開啟模型清單在符合條件時（面板尚未載入清單、非 Codex／agy session、sidecar 端無有效快取）會呼叫 `getSupportedModels`，建立獨立 SDK query（`ClaudeAgentPanel.tsx:2655-2662`；`claude-readonly.mjs:304-315`，快取判斷 `:236-242`）；該 query 是否實際干擾 §8.0 的子程序判讀**未驗證**。G5 其他受測 Claude terminal 也避免開模型清單，以免增加非目標 query；這是測試操作限制，不是產品限制。「C0 底下出現子程序只記錄、不單獨判失敗」保留 | §1（H13 (c)）、§2.1（第 8 點）、§8.0、§8 V8a (2c)、停止條件、附錄 A |
++| 3 | 第 4 輪建議 3：腳本執行狀態 | 「兩支腳本尚未實際執行」改為「尚未對真實資料執行；`q-mcp.py` 已做合成資料檢查，`q-snapshot.py` 僅做語法檢查」；並註明撰寫第 5 版時**沒有重跑**那些合成案例與語法檢查（引述的是第 4 版撰寫時的結果） | §6.1 |
++| 4 | 第 4 輪審查「實際核對」A 段：修訂紀錄索引 | 修訂紀錄（第 3→4 版）第 1 項位置由「§8 V8a 操作 (2)、(2b)」更正為「(2)、(2a)」（PID 比對位於 (2a)）；不改操作流程 | §0 修訂紀錄（第 3→4 版）第 1 項 |
++
+ ### 修訂紀錄（第 3 版 → 第 4 版）
+ 
+ 第 3 輪審查的結論「通過」不變；使用者限定本版只修改下表 1–3 項，並把 D 項決定寫入。第 3 輪「實際核對且正確」的項目未改動，除下表各項（含其必要連動）外不做其他改動。
+ 
+ | # | 來源 | 第 4 版的處理 | 位置 |
+ |---|---|---|---|
+-| 1 | 第 3 輪建議 1：V8a 路徑表示法 | client 啟動指令改用完整執行檔路徑 `/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（不再用 `./src-tauri/...`）；client 主程序 PID 的比對條件改為 `ps -o args= -p <PID>` 輸出**字串全等**於同一完整路徑，兩處用同一字串 | §8 V8a 操作 (2)、(2b) |
+-| 2 | 第 3 輪建議 2：sidecar 啟動時機（H13） | 刪除「sidecar 於 BAT 啟動後即存在」的假設，改寫 H13：sidecar 首次呼叫才啟動（`bat-agent-bridge/src/lib.rs:3-5,291-353,381-390`）。以原始碼證明「在**本機**視窗建立 Claude Code terminal」會觸發 sidecar 啟動（呼叫鏈見 H13），據此：(a) host 的 sidecar 在 P6 建立 A1 後才存在，B5 的「執行中 sidecar 路徑」檢查從 P2 移到 P6 之後（仍在進 V2 前），並以 ppid＝host 主程序 PID 辨識，避免誤取日常或他人 BAT 的 sidecar；§8.0 找 sidecar 同步改用 ppid；(b) V8a client 端加入前置操作「在 client 本機視窗加 Workspace 並建立 Claude Code terminal C0、不送任何訊息」，並明列順序：先核對 client 主程序資料目錄（隔離）→ 才做觸發操作 → 再找 client sidecar → 4 個 PID 白名單擷取 → 通過才新增 Remote profile。觸發後仍找不到 sidecar 即停止（記為環境不可行），不臨時補做其他操作；面板掛載時機與 C0 的副作用列為限制 | §1（H13）、§3.2（B5、判定時點）、§6（P2、P6）、§8.0 第 1 點、§8 V8a、§11 第 3 層、附錄 A |
++| 1 | 第 3 輪建議 1：V8a 路徑表示法 | client 啟動指令改用完整執行檔路徑 `/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（不再用 `./src-tauri/...`）；client 主程序 PID 的比對條件改為 `ps -o args= -p <PID>` 輸出**字串全等**於同一完整路徑，兩處用同一字串 | §8 V8a 操作 (2)、(2a)（第 5 版更正索引；原誤植為 (2b)） |
++| 2 | 第 3 輪建議 2：sidecar 啟動時機（H13） | 刪除「sidecar 於 BAT 啟動後即存在」的假設，改寫 H13：sidecar 首次呼叫才啟動（`bat-agent-bridge/src/lib.rs:3-5,291-353,381-390`）。以原始碼證明「在**本機**視窗建立 Claude Code terminal」會觸發 sidecar 啟動（呼叫鏈見 H13），據此：(a) host 的 sidecar 不保證在 P6 前存在（第 5 版修正措辭：不宣稱 P6 前必然不存在，見修訂紀錄第 4→5 版第 1 項），B5 的「執行中 sidecar 路徑」檢查從 P2 移到 P6 之後（仍在進 V2 前），並以 ppid＝host 主程序 PID 辨識，避免誤取日常或他人 BAT 的 sidecar；§8.0 找 sidecar 同步改用 ppid；(b) V8a client 端加入前置操作「在 client 本機視窗加 Workspace 並建立 Claude Code terminal C0、不送任何訊息」，並明列順序：先核對 client 主程序資料目錄（隔離）→ 才做觸發操作 → 再找 client sidecar → 4 個 PID 白名單擷取 → 通過才新增 Remote profile。觸發後仍找不到 sidecar 即停止（記為環境不可行），不臨時補做其他操作；面板掛載時機與 C0 的副作用列為限制 | §1（H13）、§3.2（B5、判定時點）、§6（P2、P6）、§8.0 第 1 點、§8 V8a、§11 第 3 層、附錄 A |
+ | 3 | 第 3 輪建議 3：P4 讀回 | `q-mcp.py present` 另檢查 `type == "stdio"`、`args[0] == "mcp"`，不符即 `STOP:`；輸出只增加這兩項（`type` 值與 `args[0]` 值），仍不輸出完整 args 或 `env` | §6.1（`q-mcp.py`、說明）、§6（P4）、§1（H15） |
+ | 4 | 使用者核定 D1–D8 | §2.2 由「預設」改為「核定」：D1 使用者本人執行 GUI／互動輸入並自行判定是否接受，agent 不代判；D2 同意在 pe-integ 建置（接受網路與時間成本）；D3 同意暫增 local MCP 設定，僅依 `mcp-added.flag` 移除；D4 同意第二個 BAT 實例；D5 接受 V8b 以既有 headless 單元測試替代、實機列「未驗證」；D6 維持；D7 不做 O1；D8 沿用 `$G`、已存在即停止不覆寫 | §2.2、§9（V8b 列）、§10（O1） |
+ | 5 | 使用者核定 §9「真實 SDK 子程序以外」 | 接受本方案列的三類解讀，刪除「若原意不同請整合者更正」；其他 runtime 仍依 §9 保留限制，不擴大 G5 | §9 |
+@@ -80,7 +91,7 @@
+ | H10 | 全新資料目錄下，直接執行已建好的執行檔（不經 runner）即可啟動並建立預設資料 | 推測；runner 的 `ensureIsolatedProfile()` 只在 `scripts/run-tauri-dev-local.mjs:143-191` 預先寫入資料 | 無法直接啟動 client → V8a 停止並回報（記為「環境不可行」）。**不改用 runner 重建 client**；若整合者要替代流程（例如以 runner 啟動 client，會再跑 prepare／build，須重做 P2 的建置核對），須另行核准，不在本方案內 |
+ | H11 | `BAT_AGENT_SESSION_ID` 等於 BAT terminal ID | r3 §6 第 2 點當時未查證；UA3 §2 結果顯示 C2 bridge 以其對應，A2 實測 binding 與畫面一致（handoff 結果 A2）。本方案以 profile snapshot 內 terminal id 為準交叉核對 | 不一致即回報 |
+ | H12 | Claude transcript 路徑可由 cwd 推得（`~/.claude/projects/` 下以路徑轉成的資料夾名；例如前次為 `-Users-eason-mailroom-test-20261202-ws`） | 推測，本次 cwd 含 `.scratch`，轉換規則（`.` 是否轉為 `-`）未查證 | transcript 只作補充證據，缺少不影響判定 |
+-| H13 | (a) macOS 上 `ps -E -o command= -p <PID>` 後接 `grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`，可只取出 BAT 程序的這兩個環境變數值；host 與 client 各自的 Tauri 主程序與 sidecar 程序（共 4 個 PID）都能以此取得其必要的鍵（主程序兩個鍵；sidecar 至少 `BAT_SIDECAR_DATA_DIR`，由 `command.env("BAT_SIDECAR_DATA_DIR", …)` 設定並繼承主程序的其他環境，`bat-agent-bridge/src/lib.rs:507-520`）。(b) **sidecar 不是 BAT 啟動時就存在**：bridge 在首次呼叫時才啟動 sidecar（`lib.rs:3-5` 檔頭說明；`call_with_emit` `:381-390` 先呼叫 `ensure_spawned` `:291-353`，後者在沒有存活的 handle 時才呼叫 `spawn_sidecar` `:507`）。(c) **可觸發 sidecar 的操作（原始碼證明）**：在**本機**（非 Remote）視窗建立 Claude Code terminal 時，對話面板掛載即呼叫 `ensureSessionStarted`（`ClaudeAgentPanel.tsx:2288-2300` 掛載 effect；`:2399` 起，新 terminal 無 `sdkSessionId` 時走到 `:2551-2552` 的 `host.claude.startSession`）→ Tauri `claude_start_session`（`commands/claude.rs:3859`；`remote_invoke_for_window` 對本機視窗不轉送，之後 `:3883` 檢查 cwd 為既有目錄、`:3903` dispatch）→ `ClaudeRuntimeRouter::start_session`（`:2925`；非 Codex 時 `:2973-2974` 呼叫 `sidecar_call("claude.startSession", …)`）→ `sidecar_call`（`:2909`）→ `call_sidecar_with_timeout_blocking`（`:2669`）→ `call_with_timeout`（`:119-128`，`state.call_with_emit`）→ `ensure_spawned` → `spawn_sidecar`。`claude.startSession` 只建立 session 狀態、不建 LiveQuery（`claude-session.mjs:146-185`），所以不送訊息就不會啟動 Claude SDK 子程序，也不會啟動 `agent-mailroom mcp` bridge。(d) Remote 視窗的呼叫一律轉送 host（`remote_invoke_for_window`），**不會**啟動 client 自己的 sidecar，因此 V8a 的 client sidecar 必須靠 client 本機視窗的 C0 觸發（§8 V8a (2c)） | (a) 已在撰寫第 2 版時以**非 BAT 程序**（本 session 的 shell 父程序，只取 `HOME=` 一個鍵）實測：`ps -E` 可列出同使用者程序的環境、`grep -o` 能只輸出指定鍵值；**對 BAT 程序（含 Tauri 主程序、sidecar 與其 `BAT_*` 值）未實測**；sidecar 繼承 `BAT_TAURI_DATA_DIR` 為讀碼推測；值含空白時會被截斷（本方案路徑不含空白）。(b)(c)(d) 為讀碼（BAT `3784520e`，撰寫第 4 版時以 `sed`／`grep` 核對行號），**未實測**；限制：面板是否在建立 terminal 後立即掛載（例如 terminal 未被選取時）屬 UI 行為推測；`startSession` 若因 cwd 不存在等原因在 `:3883` 之前失敗，則不會觸發 | **不走任何備援**（`lsof` 開啟檔案路徑不能分別證明主程序與 sidecar 的有效資料目錄，已刪除）。值無法取得 → V8a 記為「環境不可行」；值不符預期、或 host／client 相同 → 記為「不符」；兩者皆立即停止，不新增 Remote profile（§8 V8a）。(c) 的觸發操作做完仍找不到 sidecar（P6 的 host sidecar、V8a (2c) 的 client sidecar）→ 記為「環境不可行」並停止，**不在實機臨時補做其他觸發操作**（例如送訊息、開 Projects 面板），要改觸發方式須先修訂方案再送審 |
++| H13 | (a) macOS 上 `ps -E -o command= -p <PID>` 後接 `grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`，可只取出 BAT 程序的這兩個環境變數值；host 與 client 各自的 Tauri 主程序與 sidecar 程序（共 4 個 PID）都能以此取得其必要的鍵（主程序兩個鍵；sidecar 至少 `BAT_SIDECAR_DATA_DIR`，由 `command.env("BAT_SIDECAR_DATA_DIR", …)` 設定並繼承主程序的其他環境，`bat-agent-bridge/src/lib.rs:507-520`）。(b) **sidecar 不是 BAT 啟動時就存在**：bridge 在首次呼叫時才啟動 sidecar（`lib.rs:3-5` 檔頭說明；`call_with_emit` `:381-390` 先呼叫 `ensure_spawned` `:291-353`，後者在沒有存活的 handle 時才呼叫 `spawn_sidecar` `:507`）。(c) **可觸發 sidecar 的操作（原始碼證明）**：建立並掛載**本機**（非 Remote）視窗的 Claude 對話面板可觸發 sidecar 啟動；sidecar 可能在前置的 `getSessionState` 時就已啟動，不一定由 `startSession` 首次啟動，也**不宣稱 P6 前必然不存在**。面板掛載即呼叫 `ensureSessionStarted`（`ClaudeAgentPanel.tsx:2288-2300` 掛載 effect；`:2399` 起）；其中 `:2428` 先呼叫 `host.claude.getSessionState` → Tauri `claude_get_session_state`（`commands/claude.rs:5028-5051`；本機視窗不轉送）→ `ClaudeRuntimeRouter::session_state`，其中 `:3497-3504` 呼叫 `sidecar_call("claude.getSessionState", …)`，同樣經下列 `sidecar_call` 之後的啟動機制；新 terminal 無 `sdkSessionId` 時再走到 `:2551-2552` 的 `host.claude.startSession`→ Tauri `claude_start_session`（`commands/claude.rs:3859`；`remote_invoke_for_window` 對本機視窗不轉送，之後 `:3883` 檢查 cwd 為既有目錄、`:3903` dispatch）→ `ClaudeRuntimeRouter::start_session`（`:2925`；非 Codex 時 `:2973-2974` 呼叫 `sidecar_call("claude.startSession", …)`）→ `sidecar_call`（`:2909`）→ `call_sidecar_with_timeout_blocking`（`:2669`）→ `call_with_timeout`（`:119-128`，`state.call_with_emit`）→ `ensure_spawned` → `spawn_sidecar`。`claude.startSession` 只建立 session 狀態、不建 LiveQuery（`claude-session.mjs:146-185`）。此結論**只適用於本次指定的 C0 操作**（只建立並顯示面板、不送訊息、不開模型清單）：該流程不由 `startSession` 建立 SDK query／bridge，不概括其他面板操作。例如開啟模型清單在符合條件時（面板尚未載入清單、非 Codex／agy session、sidecar 端無有效快取）會呼叫 `getSupportedModels`，建立獨立 SDK query（`ClaudeAgentPanel.tsx:2655-2662`；`claude-readonly.mjs:236-242,304-315`）；是否實際干擾 §8.0 的子程序判讀未驗證，因此 G5 一律不開模型清單（§2.1 第 8 點，測試操作限制，不是產品限制）。(d) Remote 視窗的呼叫一律轉送 host（`remote_invoke_for_window`），**不會**啟動 client 自己的 sidecar，因此 V8a 的 client sidecar 必須靠 client 本機視窗的 C0 觸發（§8 V8a (2c)） | (a) 已在撰寫第 2 版時以**非 BAT 程序**（本 session 的 shell 父程序，只取 `HOME=` 一個鍵）實測：`ps -E` 可列出同使用者程序的環境、`grep -o` 能只輸出指定鍵值；**對 BAT 程序（含 Tauri 主程序、sidecar 與其 `BAT_*` 值）未實測**；sidecar 繼承 `BAT_TAURI_DATA_DIR` 為讀碼推測；值含空白時會被截斷（本方案路徑不含空白）。(b)(c)(d) 為讀碼（BAT `3784520e`，撰寫第 4 版時以 `sed`／`grep` 核對行號；第 5 版新增的 `getSessionState`、模型清單相關行號以 `git show` 核對），**未實測**；實際由哪一個呼叫首次啟動 sidecar 未知，方案不依賴此點；限制：面板是否在建立 terminal 後立即掛載（例如 terminal 未被選取時）屬 UI 行為推測；`startSession` 若因 cwd 不存在等原因在 `:3883` 之前失敗，則不會經 `startSession` 觸發（前置 `getSessionState` 仍可能已觸發） | **不走任何備援**（`lsof` 開啟檔案路徑不能分別證明主程序與 sidecar 的有效資料目錄，已刪除）。值無法取得 → V8a 記為「環境不可行」；值不符預期、或 host／client 相同 → 記為「不符」；兩者皆立即停止，不新增 Remote profile（§8 V8a）。(c) 的觸發操作做完仍找不到 sidecar（P6 的 host sidecar、V8a (2c) 的 client sidecar）→ 記為「環境不可行」並停止，**不在實機臨時補做其他觸發操作**（例如送訊息、開 Projects 面板），要改觸發方式須先修訂方案再送審 |
+ | H14 | Claude SDK 子程序（claude CLI）是 sidecar（`node … server.mjs`）的子程序，可由 `ps -axo pid,ppid,lstart,comm` 的 ppid 找出，且其啟動環境以 H13 同法可取到 `BAT_AGENT_SESSION_ID`、`BAT_PROFILE_ID` 以對應 terminal | 推測；sidecar 在 `claude-send.mjs:1158-1174` 組 `queryOptions.env`，由 SDK 啟動子程序，但程序樹與對應方式未實測；sidecar 同時服務多個 session，子程序不只一個 | 無法把子程序對應到 A1 → 記為證據不足並停止（§8.0），不以「看起來有重啟」判定 |
+ | H15 | `claude mcp add -s local` 對 `~/.claude.json` 的寫入結構為 `projects["<$G/ws 完整路徑>"].mcpServers["agent-mailroom"] = {type: "stdio", command, args: ["mcp","--url",…,"--state-dir",…], env}` | 以 `jq` 只讀鍵名核對現有 `~/.claude.json` 內既有 MCP 項目：鍵為 `args`／`command`／`env`／`type`，`type` 為 `stdio`（未輸出任何值）；**本次新增項的實際寫入結果與專案節點的路徑鍵（是否為 realpath）未實測**，`q-mcp.py` 同時檢查 `$G/ws` 與其 realpath 兩種鍵；第 4 版起 `present` 模式以程式檢查 `type == "stdio"` 與 `args[0] == "mcp"`（§6.1） | P4 讀回：`q-mcp.py present` 不通過（含 `type` 或 `args[0]` 不符）即停止，不寫 `mcp-added.flag`，由整合者判斷（殘留設定不自動移除，§12）；通過後 A 仍以人工比對輸出 |
+ 
+@@ -96,7 +107,8 @@
+ 4. 各視窗用原生資料夾對話框加入 Workspace（資料夾一律選 `$G/ws`，見 §4）、新增 Claude Code terminal，並在 A 讀 snapshot 前按「Save Current」（準備步驟，每個視窗一次；見 H5、§6 P6）。
+ 5. 對 terminal 內的測試 agent 下指令（§7 的固定措辭）；工具權限確認只按允許並記次數（沿用 UA3 §3.3）。
+ 6. V4a 按 Workspace terminal 標題列的 `⟳`（tooltip `Restart terminal`，`renderer/src/components/MainPanel.tsx:164-170`）；V4b 按對話面板輸入區的 `↻ Reload`（`ClaudeAgentPanel.tsx:6249-6256`）；V5 在輸入框送出 `/clear`（`ClaudeAgentPanel.tsx:3366`）。
+-7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
++7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息、不開模型清單，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
++8. **測試操作限制（第 5 版新增，不是產品限制）**：G5 所有受測 Claude terminal（A1 等各情境 terminal、C0、R1）都不開對話面板的模型清單。原因：開啟模型清單在符合條件時會建立獨立 SDK query（H13 (c)），可能增加非目標的 SDK 子程序；是否實際干擾 §8.0 的子程序判讀未驗證。C0 誤開依 V8a 停止條件處理；其他 terminal 誤開時 A 如實記錄時間並回報整合者，§8.0 判讀時把該時段後新出現、無法對應目標操作的子程序標為「可能為非目標 query」，不據以判通過。
+ 
+ ### 2.2 需要整合者或使用者決定
+ 
+@@ -216,13 +228,13 @@
+ | P3 | U→A | U 執行（TTY 輸入 token）：`cd /Users/eason/playground/project/agent-mailroom-pse-integ && .venv/bin/agent-mailroom serve --port 18865 --database /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/mailroom.sqlite3 --bat-url wss://127.0.0.1:19876 --bat-fingerprint <P2 的值> 2>&1 \| tee /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/serve.log`。A 補 `curl -s http://127.0.0.1:18865/health`、serve 的 PID 與 args（核對 B8） | `evidence/p3-serve.txt`、`serve.log` |
+ | P4 | A | 前提：P0 已通過（含 `q-mcp.py absent` 退出碼 0）。(1) `cd /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws && claude mcp add -s local agent-mailroom -- /Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/agent-mailroom mcp --url http://127.0.0.1:18865 --state-dir /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/sessions`；(2) 讀回：`/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python -I /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/q-mcp.py /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws present`，只輸出必要欄位（`type`、`args[0]`、command、`--url`、`--state-dir` 值），不傾印 `~/.claude.json`（同 r3 S3）；腳本會驗證 `type` 為 `stdio`、`args[0]` 為 `mcp`、command 為 pse-integ 的 `.venv/bin/agent-mailroom`、`--url` 為 `http://127.0.0.1:18865`、`--state-dir` 為 `$G/sessions`，任一不符即 `STOP:` 並停止；H15：實際寫入結構未實測，A 另以人工逐項比對輸出與上述預期；(3) **只有 (1) 退出碼 0、(2) 退出碼 0 且無 `STOP:`、(3) 人工比對無誤時**，寫 `date '+%Y-%m-%dT%H:%M:%S%z' > /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/mcp-added.flag`（內容只含時間；這是 §12 判斷「本次是否新增」的唯一依據）。(1) 已執行但 (2)(3) 失敗 → 停止、不寫 flag，殘留設定不自動移除，列給使用者／整合者手動處理（§12 第 3 點） | `evidence/p4-mcp.txt`、`evidence/mcp-added.flag` |
+ | P5 | A | 建立 `evidence/` 內的工具指令備忘（兩支腳本已在 P0 建立，此處不再寫腳本）（只含下列唯讀查詢，不含 key 原文）：(a) **key_index 查詢**：用 `/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python -I` 以 `sqlite3.connect('file:<$G>/sessions/key_index.sqlite3?mode=ro', uri=True)` 讀 `key_index`（欄位 `room_id, member_name, runtime, profile_id, terminal_id, session_key, last_used_at`，`identity.py:105-117`），在記憶體算 `hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:12]`（`session_key` 是 SQLite TEXT，`identity.py:105-112`，不 encode 會型別錯誤），只輸出前 12 碼（同 r3 §3.1）；(b) **binding 查詢**：`sqlite3 -readonly <$G>/mailroom.sqlite3 "select room_id, profile_id, session_id, workspace, runtime, binding_state, last_error from bat_bindings"`（欄位見 `store.py:69-81`）；(c) **snapshot 查詢**：受測版 profile snapshot 是 version 2，terminal 在 `windows[].terminals[]`（不是頂層 `terminals[]`；`scripts/run-tauri-dev-local.mjs:128-141`、`src-tauri/crates/bat-app-storage/src/window_snapshot.rs:624-639`）。一律用 §6.1 的 `q-snapshot.py`（已於 P0 寫入並檢查語法；Mailroom venv python `-I`、唯讀）跨所有 windows 彙整 `terminals[].id/agentPreset/cwd`；`index.json`（`activeProfileIds`）另以 `cat` 唯讀記錄。**檔案不存在、解析失敗、version 不是 2、或找不到預期 terminal → 記為「證據不足」並停止，不得視為空集合**。以 SQLite 唯讀模式讀 WAL 資料庫可能暫時產生 `-wal`／`-shm`（r3 handoff 附註，推測為讀取所致，最後連線關閉後消失） | `evidence/p5-queries.txt` |
+-| P6 | U→A | U 在主視窗（profile `tauri-dev-local`）建立 Claude Code terminal（preset `claude-code`，Mailroom 只認 `claude-code`／`claude-code-worktree`，`bat.py:17`），接著**先按 Save Current**（準備步驟，只此一次）。A 以 §6.1 的 `q-snapshot.py` 讀 `tauri-dev-local` snapshot（`--new /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws`，P6 預定查詢一次；P6 尚無已知 id，不加 `--known`），記錄新增的 terminal id 為 **A1**；找不到恰好一筆符合者 → 記為「證據不足」並停止，不得補按 Save Current 重試。之後 A 執行 §3.2 B5 (ii)：建立 A1 會經 `startSession` 觸發 host sidecar 首次啟動（H13 (c)），以 ppid＝host 主程序 PID 找出 sidecar 並核對路徑；找不到或不唯一 → 記為「環境不可行」並停止，不補做其他觸發操作 | 併入 V2 證據；B5 (ii) 寫入 `evidence/p2-build.txt` 追加段 |
++| P6 | U→A | U 在主視窗（profile `tauri-dev-local`）建立 Claude Code terminal（preset `claude-code`，Mailroom 只認 `claude-code`／`claude-code-worktree`，`bat.py:17`），接著**先按 Save Current**（準備步驟，只此一次）。A 以 §6.1 的 `q-snapshot.py` 讀 `tauri-dev-local` snapshot（`--new /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws`，P6 預定查詢一次；P6 尚無已知 id，不加 `--known`），記錄新增的 terminal id 為 **A1**；找不到恰好一筆符合者 → 記為「證據不足」並停止，不得補按 Save Current 重試。之後 A 執行 §3.2 B5 (ii)：建立並掛載 A1 的本機 Claude 面板可觸發 host sidecar（可能在前置 `getSessionState` 時已啟動，`startSession` 亦經相同啟動機制；不假設 P6 前必然不存在，H13 (c)），以 ppid＝host 主程序 PID 找出 sidecar 並核對路徑；找不到或不唯一 → 記為「環境不可行」並停止，不補做其他觸發操作 | 併入 V2 證據；B5 (ii) 寫入 `evidence/p2-build.txt` 追加段 |
+ 
+ ### 6.1 唯讀查詢腳本（P0 建立並檢查；P0、P4、P5、各情境與 §12 使用）
+ 
+ **路徑簡寫（僅限本文書寫）**：`$G`＝`/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5`；`$PY`＝`/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python`。實際執行時一律展開為完整路徑，不依賴 shell 變數。
+ 
+-兩支腳本**在 P0 步驟 (3)**（`$G` 與 `evidence/` 建立之後、第一次使用之前）由 A 以 Write 工具逐字寫入 `$G/evidence/q-snapshot.py`、`$G/evidence/q-mcp.py`，並用 `$PY -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" <腳本完整路徑>` 做語法檢查；不通過即停止並回報整合者（不自行改寫語意）。兩者只用標準函式庫，只讀檔、不寫入任何 BAT／Claude 資料，輸出已限縮為必要欄位。**兩支腳本尚未實際執行**（撰寫第 4 版時對下列兩個程式碼區塊重新做 `ast.parse` 語法檢查，通過；另把 `q-mcp.py` 逐字抽出，以 `HOME` 指向 `.scratch/profile-id-r5/g5/r4-check/home` 的**合成** `.claude.json`（未讀取真實 `~/.claude.json`）跑 6 例：`present` 模式 `type=stdio`＋`args[0]=mcp` → `OK`、退出碼 0；`type=sse`、缺 `type`（null）→ `STOP: type mismatch`；`args[0]=serve`、args 不含子命令 → `STOP: args[0] mismatch`；`absent` 模式遇同名鍵 → `STOP: same-name key already exists`，以上 STOP 退出碼皆 2，輸出皆不含 `env`。對真實 `~/.claude.json` 與 `q-snapshot.py` 的行為仍未實測，列為未驗證）。
++兩支腳本**在 P0 步驟 (3)**（`$G` 與 `evidence/` 建立之後、第一次使用之前）由 A 以 Write 工具逐字寫入 `$G/evidence/q-snapshot.py`、`$G/evidence/q-mcp.py`，並用 `$PY -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" <腳本完整路徑>` 做語法檢查；不通過即停止並回報整合者（不自行改寫語意）。兩者只用標準函式庫，只讀檔、不寫入任何 BAT／Claude 資料，輸出已限縮為必要欄位。**兩支腳本尚未對真實資料執行；`q-mcp.py` 已做合成資料檢查，`q-snapshot.py` 僅做語法檢查**（以下為撰寫第 4 版時的結果，撰寫第 5 版時沒有重跑：對下列兩個程式碼區塊重新做 `ast.parse` 語法檢查，通過；另把 `q-mcp.py` 逐字抽出，以 `HOME` 指向 `.scratch/profile-id-r5/g5/r4-check/home` 的**合成** `.claude.json`（未讀取真實 `~/.claude.json`）跑 6 例：`present` 模式 `type=stdio`＋`args[0]=mcp` → `OK`、退出碼 0；`type=sse`、缺 `type`（null）→ `STOP: type mismatch`；`args[0]=serve`、args 不含子命令 → `STOP: args[0] mismatch`；`absent` 模式遇同名鍵 → `STOP: same-name key already exists`，以上 STOP 退出碼皆 2，輸出皆不含 `env`。對真實 `~/.claude.json` 與 `q-snapshot.py` 的行為仍未實測，列為未驗證）。
+ 
+ **`q-snapshot.py`（snapshot 查詢；version 2，terminal 在 `windows[].terminals[]`）**
+ 
+@@ -416,7 +428,7 @@
+ 
+ ### 8.0 操作完成證據門檻（V4a、V4b、V5 共用）
+ 
+-只讀到相同的 env 值，不能證明 Restart／Reload／`/clear` 真的發生（沒重啟的 session 也會讀到同樣的值）。因此每個操作前後，A 分開記錄下列三類，並先判定「操作確實完成」，才可用 R-ENV 的值作為該情境的結論。**判定時點依各操作「何時才建立新 SDK 子程序」而不同**（見下表）：Restart 與 `/clear` 只重設 session 狀態，新 query 與 SDK 子程序要等下一次送訊息才建立，所以必須先送 R-ENV 再核對；Reload 在操作內就重建 query，完成後即可核對。
++只讀到相同的 env 值，不能證明 Restart／Reload／`/clear` 真的發生（沒重啟的 session 也會讀到同樣的值）。因此每個操作前後，A 分開記錄下列三類，並先判定「操作確實完成」，才可用 R-ENV 的值作為該情境的結論。**判定時點依各操作「何時才建立新 SDK 子程序」而不同**（見下表）：Restart 與 `/clear` 只重設 session 狀態，新 query 與 SDK 子程序要等下一次送訊息才建立，所以必須先送 R-ENV 再核對；Reload 在操作內就重建 query，完成後即可核對。受測 terminal 一律不開模型清單（§2.1 第 8 點；測試操作限制，避免另建非目標 SDK query 混入子程序判讀，實際是否干擾未驗證）。
+ 
+ 1. **SDK 子程序（claude CLI 子程序）**：以 B5 (ii) 的方法（`ps -axo pid,ppid,args | grep server.mjs`，取 ppid＝host 主程序 PID 者）找 host sidecar PID，再以 `ps -axo pid,ppid,lstart,comm` 找其子程序（H14）；對每個候選以 H13 同法只取白名單環境（`ps -E -o command= -p <PID> | grep -o -E '(BAT_AGENT_SESSION_ID|BAT_PROFILE_ID)=[^ ]*'`），留下 `BAT_AGENT_SESSION_ID` 等於該 terminal id 者，記錄其 PID 與 `lstart`（啟動時間）。sidecar 同時服務多個 session，必須靠這個環境值對應到 A1，不得用「最新的子程序」猜。
+ 2. **bridge PID**：該 SDK 子程序底下的 `agent-mailroom mcp`（可執行檔在 `agent-mailroom-pse-integ/.venv/bin/`、`--state-dir` 在 `$G/sessions`）的 PID、ppid、`lstart`。
+@@ -513,10 +525,10 @@
+ 
+ | 項 | 內容 |
+ |---|---|
+-| 操作 | **順序固定：(1)→(2)→(2a)→(2b)→(2c)→(2d)→(3) 之後**；(2b) 隔離核對在 (2c) 觸發操作之前，(2d) 全部通過之前不新增 Remote profile。路徑簡寫：`$BATEXE`＝`/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（僅限本文書寫；指令與比對一律展開為這個完整路徑，兩處用同一字串）。(1) A 記錄既有 BAT 行程清單（`ps -axo pid,ppid,lstart,args \| grep -i BetterAgentTerminal \| grep -v grep`）。(2) U 在新終端機以獨立資料目錄、**完整執行檔路徑**啟動 client：`cd /Users/eason/playground/external/better-agent-terminal-pe-integ && BAT_TAURI_DATA_DIR=/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/bat-client-data BAT_SIDECAR_DATA_DIR=/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/bat-client-data /Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（H10；不重建，沿用 P2 的產物，不改版本號，不加任何參數）。A 確認日常 BAT 視窗未被聚焦；若無法直接啟動 client，V8a 停止並回報（H10，記為「環境不可行」），不改用 runner 重建。(2a) **找主程序 PID**（找不到或不唯一都算「無法取得」）：host 主程序 PID＝B6 的 19876 listener；client 主程序 PID＝`ps -axo pid,ppid,lstart,args \| grep BetterAgentTerminal \| grep -v grep` 的候選中，PID 不等於 host 主程序 PID、不在 P0 (7)／步驟 (1) 既有清單中，且 `ps -o args= -p <PID>` 的輸出（去除行尾空白）**字串全等**於 `$BATEXE` 完整路徑者（須恰好一個；`ps` 若顯示相對路徑或多了參數，即不符合，記為「無法取得」，不放寬比對）。(2b) **主程序資料目錄核對（隔離檢查，先於任何 client 內操作）**：對 host、client 兩個主程序各執行一次 `ps -E -o command= -p <PID> \| grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`（輸出直接進證據檔，不先寫入含完整環境的暫存檔）。主程序兩個鍵都必須出現；host 皆為 `$G/bat-data`、client 皆為 `$G/bat-client-data`。不通過依下方分類停止，**不做 (2c)**。(2c) **觸發 client sidecar（H13 (c)，原始碼證明的唯一觸發操作）**：A 先查 `ps -axo pid,ppid,args \| grep server.mjs \| grep -v grep` 中 ppid＝client 主程序 PID 的數量：0 → 進行觸發；1 → 記錄「觸發前已存在」，略過觸發；2 以上 → 記為「無法取得」並停止。觸發操作：U 在 client **本機主視窗**（不是 Remote 視窗）以原生資料夾對話框加入 Workspace（資料夾 `$G/ws`），建立一個 Claude Code terminal **C0**（preset `claude-code`），確認對話面板已顯示且無錯誤；**C0 不送任何訊息**、不建立其他 terminal。依 H13 (c)，面板掛載會經 `startSession` 啟動 client sidecar，但不建 LiveQuery，所以不會啟動 Claude SDK 子程序或 `agent-mailroom mcp` bridge。U 回報面板已顯示後，A 以同一查詢找 ppid＝client 主程序 PID 的 `server.mjs`，預定等候上限 30 秒（每 5 秒查一次、最多 6 次；這是等候程序啟動，不是重做操作）；仍找不到或不唯一 → 記為「環境不可行」並停止，**不臨時補做其他觸發操作**（不送訊息、不開 Projects 面板、不重建 C0）。A 另記錄 client sidecar 底下是否有子程序（預期沒有；有則如實記錄，不單獨判失敗）。(2d) **sidecar 資料目錄核對**：host sidecar PID 以 B5 (ii) 方法重新取得（ppid＝host 主程序 PID，須恰好一個）；client sidecar PID 取自 (2c)。對兩者各執行一次與 (2b) 相同的白名單擷取。sidecar 至少要有 `BAT_SIDECAR_DATA_DIR`；host sidecar 出現的鍵皆為 `$G/bat-data`，client sidecar 皆為 `$G/bat-client-data`。**(2b)／(2c)／(2d) 的分類**：(i) PID 找不到或不唯一、`ps -E` 無輸出、缺必要鍵 → 立即停止，V8a 記為「**環境不可行**」；(ii) 任一值不符預期，或 host 與 client 的資料目錄值相同 → 立即停止，V8a 記為「**不符**」。兩類都**不走任何備援**（沒有 `lsof` 或其他替代取值），不新增 Remote profile。通過條件：4 個 PID 皆取得必要鍵、值皆符合預期、且 host 與 client 不同；通過後才進行 (3)。(3) U 在 client 的 Profiles 面板 `+ Remote`，貼 `wss://127.0.0.1:19876?token=<host token>&fp=<host fingerprint>`（token 由 host 的 Settings → Remote Access 取得，不寫入證據），Fetch profiles，選 `profile-b`，Create，點該列開遠端視窗。(4) U 在該遠端視窗建 Claude Code terminal **R1**（實際 session 在 host 上，cwd 須為 `$G/ws`）。(5) A 記錄 `lsof -nP -iTCP:19876` 顯示 client 行程與 host 之間的連線；讀 `$G/bat-client-data/profiles/index.json` 取得 alias 的 id 與 `remoteProfileId`。(6) U 對 R1 下 R-ENV |
++| 操作 | **順序固定：(1)→(2)→(2a)→(2b)→(2c)→(2d)→(3) 之後**；(2b) 隔離核對在 (2c) 觸發操作之前，(2d) 全部通過之前不新增 Remote profile。路徑簡寫：`$BATEXE`＝`/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（僅限本文書寫；指令與比對一律展開為這個完整路徑，兩處用同一字串）。(1) A 記錄既有 BAT 行程清單（`ps -axo pid,ppid,lstart,args \| grep -i BetterAgentTerminal \| grep -v grep`）。(2) U 在新終端機以獨立資料目錄、**完整執行檔路徑**啟動 client：`cd /Users/eason/playground/external/better-agent-terminal-pe-integ && BAT_TAURI_DATA_DIR=/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/bat-client-data BAT_SIDECAR_DATA_DIR=/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/bat-client-data /Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（H10；不重建，沿用 P2 的產物，不改版本號，不加任何參數）。A 確認日常 BAT 視窗未被聚焦；若無法直接啟動 client，V8a 停止並回報（H10，記為「環境不可行」），不改用 runner 重建。(2a) **找主程序 PID**（找不到或不唯一都算「無法取得」）：host 主程序 PID＝B6 的 19876 listener；client 主程序 PID＝`ps -axo pid,ppid,lstart,args \| grep BetterAgentTerminal \| grep -v grep` 的候選中，PID 不等於 host 主程序 PID、不在 P0 (7)／步驟 (1) 既有清單中，且 `ps -o args= -p <PID>` 的輸出（去除行尾空白）**字串全等**於 `$BATEXE` 完整路徑者（須恰好一個；`ps` 若顯示相對路徑或多了參數，即不符合，記為「無法取得」，不放寬比對）。(2b) **主程序資料目錄核對（隔離檢查，先於任何 client 內操作）**：對 host、client 兩個主程序各執行一次 `ps -E -o command= -p <PID> \| grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`（輸出直接進證據檔，不先寫入含完整環境的暫存檔）。主程序兩個鍵都必須出現；host 皆為 `$G/bat-data`、client 皆為 `$G/bat-client-data`。不通過依下方分類停止，**不做 (2c)**。(2c) **觸發 client sidecar（H13 (c)，原始碼證明的唯一觸發操作）**：A 先查 `ps -axo pid,ppid,args \| grep server.mjs \| grep -v grep` 中 ppid＝client 主程序 PID 的數量：0 → 進行觸發；1 → 記錄「觸發前已存在」，略過觸發；2 以上 → 記為「無法取得」並停止。觸發操作：U 在 client **本機主視窗**（不是 Remote 視窗）以原生資料夾對話框加入 Workspace（資料夾 `$G/ws`），建立一個 Claude Code terminal **C0**（preset `claude-code`），確認對話面板已顯示且無錯誤；**C0 不送任何訊息、不開模型清單**、不建立其他 terminal。依 H13 (c)，建立並掛載本機 Claude 面板可觸發 client sidecar（可能在前置 `getSessionState` 時已啟動，`startSession` 亦經相同啟動機制）；本次指定的 C0 流程（只顯示面板、不送訊息、不開模型清單）不由 `startSession` 建立 SDK query／bridge，此結論不概括其他面板操作。U 回報面板已顯示後，A 以同一查詢找 ppid＝client 主程序 PID 的 `server.mjs`，預定等候上限 30 秒（每 5 秒查一次、最多 6 次；這是等候程序啟動，不是重做操作）；仍找不到或不唯一 → 記為「環境不可行」並停止，**不臨時補做其他觸發操作**（不送訊息、不開 Projects 面板、不重建 C0）。A 另記錄 client sidecar 底下是否有子程序（預期沒有；有則如實記錄，不單獨判失敗）。(2d) **sidecar 資料目錄核對**：host sidecar PID 以 B5 (ii) 方法重新取得（ppid＝host 主程序 PID，須恰好一個）；client sidecar PID 取自 (2c)。對兩者各執行一次與 (2b) 相同的白名單擷取。sidecar 至少要有 `BAT_SIDECAR_DATA_DIR`；host sidecar 出現的鍵皆為 `$G/bat-data`，client sidecar 皆為 `$G/bat-client-data`。**(2b)／(2c)／(2d) 的分類**：(i) PID 找不到或不唯一、`ps -E` 無輸出、缺必要鍵 → 立即停止，V8a 記為「**環境不可行**」；(ii) 任一值不符預期，或 host 與 client 的資料目錄值相同 → 立即停止，V8a 記為「**不符**」。兩類都**不走任何備援**（沒有 `lsof` 或其他替代取值），不新增 Remote profile。通過條件：4 個 PID 皆取得必要鍵、值皆符合預期、且 host 與 client 不同；通過後才進行 (3)。(3) U 在 client 的 Profiles 面板 `+ Remote`，貼 `wss://127.0.0.1:19876?token=<host token>&fp=<host fingerprint>`（token 由 host 的 Settings → Remote Access 取得，不寫入證據），Fetch profiles，選 `profile-b`，Create，點該列開遠端視窗。(4) U 在該遠端視窗建 Claude Code terminal **R1**（實際 session 在 host 上，cwd 須為 `$G/ws`）。(5) A 記錄 `lsof -nP -iTCP:19876` 顯示 client 行程與 host 之間的連線；讀 `$G/bat-client-data/profiles/index.json` 取得 alias 的 id 與 `remoteProfileId`。(6) U 對 R1 下 R-ENV |
+ | 預期 | `BAT_PROFILE_ID=profile-b`（host 上被選 profile 的 id，`profile_context.rs:342`），**不等於** client 的 alias id，也不是 `default`；`lsof` 看得到 client 到 19876 的連線，證明經過 Remote Access |
+ | 證據 | `evidence/v8a.txt`：client／host 的 PID 與 `ps -o args=`（不含環境）、(2b)／(2d) 的白名單輸出（4 個 PID 各自的資料目錄值：host 主程序／sidecar、client 主程序／sidecar）、(2c) 觸發前 client sidecar 數量、是否進行 C0 觸發、C0 面板顯示時間、找到 client sidecar 的查詢次數與時間、client sidecar 底下是否有子程序、`lsof` 輸出、alias id 與 `remoteProfileId`、R1 的 R-ENV、操作畫面描述（不含 token）。fingerprint 可保存 |
+-| 停止條件 | (2a)–(2d) 核對：值無法取得（找不到或不唯一的 PID、client 主程序 args 與完整路徑不全等、無輸出、缺必要鍵）→ 立即停止，記為「V8a 環境不可行」；(2b) 不通過時不做 (2c)；(2c) 觸發後 30 秒內找不到 client sidecar 或不唯一 → 記為「V8a 環境不可行」並停止，不臨時補做其他觸發操作；C0 誤送訊息 → 停止並回報（超出方案）；值不符預期，或 host 與 client 相同 → 立即停止，記為「V8a 不符」；兩者都不走備援、不新增 Remote profile；R1 的值缺、為 alias id、為 `default` 或其他非 `profile-b` 的值 → 情境不符；client 無法啟動或無法連線（H9、H10）→ 記為「V8a 環境不可行」，保留證據並回報，不改程式、不放寬隔離（不改用日常 BAT 當 client）；若第二個 BAT 啟動時日常視窗被聚焦或日常資料變動，觸發 §11 全域條件 |
++| 停止條件 | (2a)–(2d) 核對：值無法取得（找不到或不唯一的 PID、client 主程序 args 與完整路徑不全等、無輸出、缺必要鍵）→ 立即停止，記為「V8a 環境不可行」；(2b) 不通過時不做 (2c)；(2c) 觸發後 30 秒內找不到 client sidecar 或不唯一 → 記為「V8a 環境不可行」並停止，不臨時補做其他觸發操作；C0 誤送訊息或誤開模型清單 → 停止並回報（超出方案）；值不符預期，或 host 與 client 相同 → 立即停止，記為「V8a 不符」；兩者都不走備援、不新增 Remote profile；R1 的值缺、為 alias id、為 `default` 或其他非 `profile-b` 的值 → 情境不符；client 無法啟動或無法連線（H9、H10）→ 記為「V8a 環境不可行」，保留證據並回報，不改程式、不放寬隔離（不改用日常 BAT 當 client）；若第二個 BAT 啟動時日常視窗被聚焦或日常資料變動，觸發 §11 全域條件 |
+ 
+ ## 9. 尚未驗證／本方案不涵蓋
+ 
+@@ -577,7 +589,8 @@
+ | profile snapshot version 2、terminal 在 `windows[].terminals[]` | BAT `scripts/run-tauri-dev-local.mjs:128-141`；`src-tauri/crates/bat-app-storage/src/window_snapshot.rs:624-639` |
+ | Reload 重建 SDK query；`/clear` 的 `resetSession` | BAT `node-sidecar/src/handlers/claude-send.mjs:1291-1370`（`ensureLiveQuery` `:1204-1258`、`new LiveQuery` `:1241`）；`node-sidecar/src/handlers/claude-session.mjs:688-707`（`claude.startSession` 註冊於 `:112`，建立 session 狀態段落 `:146-185`，不建 LiveQuery） |
+ | sidecar 程序的資料目錄環境變數 | BAT `src-tauri/crates/bat-agent-bridge/src/lib.rs:519-520`（`command.env("BAT_SIDECAR_DATA_DIR", dir)`）；讀取端 `node-sidecar` `data-paths.mjs:14-17`；Tauri 端 `app_data.rs:63-67` |
+-| sidecar 首次呼叫才啟動；本機視窗建立 Claude Code terminal 觸發啟動的呼叫鏈（H13） | BAT `src-tauri/crates/bat-agent-bridge/src/lib.rs:3-5,291-353,381-390,507-520`；`renderer/src/components/ClaudeAgentPanel.tsx:2288-2300,2399,2551-2552`；`src-tauri/src/commands/claude.rs:119-128,2669-2683,2909-2923,2925,2973-2974,3859,3868-3883,3903` |
++| sidecar 首次呼叫才啟動；建立並掛載本機 Claude 面板可觸發啟動的呼叫鏈（含前置 `getSessionState`）（H13） | BAT `src-tauri/crates/bat-agent-bridge/src/lib.rs:3-5,291-353,381-390,507-520`；`renderer/src/components/ClaudeAgentPanel.tsx:2288-2300,2399,2428,2551-2552`；`src-tauri/src/commands/claude.rs:119-128,2669-2683,2909-2923,2925,2973-2974,3497-3504,3859,3868-3883,3903,5028-5051` |
++| 模型清單建立獨立 SDK query（H13 (c) 適用範圍、§2.1 第 8 點測試操作限制） | BAT `renderer/src/components/ClaudeAgentPanel.tsx:2655-2662`；`node-sidecar/src/handlers/claude-readonly.mjs:236-242,304-315` |
+ | instance identifier 依資料目錄雜湊改寫 | BAT `src-tauri/src/app_data.rs:24-48`、`lib.rs:162-165` |
+ | 啟動參數 `--profile`、`handle_second_instance`、`app_open_new_instance` | BAT `src-tauri/src/commands/app.rs:368-395,512-540,689-735` |
+ | 視窗項目帶 profile、建立項目、live 視窗判斷 | BAT `src-tauri/src/window_registry.rs:221-253,815-849` |
+
+exec
+/bin/zsh -lc 'cat .scratch/profile-id-r5/g5/review-g5-plan-r4.md .scratch/profile-id-r5/g5/g5-plan-approval-r4.md' in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+本輪未發現阻擋問題，另有 3 項建議。r3、r4 的 SHA-256 均與指定值相符；結論僅適用指定修改及其連動，不代表 G5 執行核准。
+
+以下方案行號均指 [r4 受審稿](/Users/eason/playground/project/bat-mailroom/workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md)。程式行號均以 `git show` 核對 BAT `3784520e5e36397d1a5e1f70408c1acbc1db4fa4`；Mailroom 指定版本亦已讀取，未重審前輪通過部分。
+
+**問題清單**
+
+| 嚴重度 | 方案行號 | 問題 | 證據 | 建議修法 |
+|---|---|---|---|---|
+| 建議 | 20、83、219 | 將首次啟動時點只歸給 `startSession`，表述過強；但建立本機 Claude terminal 可觸發 sidecar 的操作依據成立。 | `ClaudeAgentPanel.tsx:2428` 在 `:2552` 的 `startSession` 前先呼叫 `getSessionState`；`commands/claude.rs:5028–5051,3497–3504` 顯示該查詢也會進入 `sidecar_call`。 | 改為「建立並掛載本機 Claude 面板會觸發 sidecar；可能在前置 `getSessionState` 時已啟動，`startSession` 亦會經相同啟動機制」。避免寫成 P6 前必然不存在。 |
+| 建議 | 83、516 | 「不送訊息就不會啟動 SDK 子程序」應限於指定 C0 操作，不能概括其他面板操作。 | `claude-session.mjs:146–185` 的確不建 LiveQuery；但 `ClaudeAgentPanel.tsx:2655–2662` 開啟模型清單會呼叫 `getSupportedModels`，後者在 `claude-readonly.mjs:304–315` 建立獨立 SDK query。 | 寫成「本次新建 C0、僅顯示面板且不送訊息的流程，不由 `startSession` 建立 SDK query／bridge」；補明不開模型清單。現有「出現子程序只記錄」可保留。 |
+| 建議 | 225 | 「兩支腳本尚未實際執行」與同段記載 `q-mcp.py` 已跑合成資料案例矛盾。 | 同段明列抽出腳本、執行六例及退出碼。 | 改為「尚未對真實資料執行；`q-mcp.py` 已以合成資料檢查，`q-snapshot.py` 僅做語法檢查」。這些歷史結果本輪未重新驗證。 |
+
+**實際核對且正確的項目**
+
+- **A：修訂範圍符合。** 已檢視完整 `diff -u r3 r4`，各改動均可對應修訂紀錄五項或必要連動，包括 P6、B5、§8.0、停止條件及附錄來源。未發現額外產品需求或非預期操作變更。第19行位置索引應由「(2b)」更正為「(2a)」，不影響實際流程。
+- **B：路徑與 PID 規則一致。** 第516行啟動及比對使用同一完整執行檔路徑；比對限定去除行尾空白後字串全等，排除 host、既有程序及額外參數，且須唯一。找不到、非唯一或字串不符均分類為「環境不可行」，與停止條件一致。
+- **C：H13 主呼叫鏈成立，引用行號相符。**  
+  `ClaudeAgentPanel.tsx:2288–2300,2399,2551–2563` → `host-api.ts:958–965` → `commands/claude.rs:3859,3868–3908` → `:2925–2978` → `:2909–2923` → `:2669–2683` → `:119–128` → bridge `lib.rs:381–390,291–353,507–541`。新增核對的 `host-api.ts` 補足 renderer 到 Tauri command 的對應。
+- **本機／Remote 分流正確。** `commands/claude.rs:152–179` 對本機回傳 `None`，Remote 則轉送並回傳結果；`claude_start_session:3868–3881` 因而不落入 client 本機啟動路徑。這能證明該 Remote 呼叫不啟動 client sidecar，不能外推為整個 Remote 視窗所有功能皆不使用 client sidecar。
+- **指定 Claude `startSession` 不建 LiveQuery／SDK query／bridge。** `claude-session.mjs:112–185` 處理新建 `claude-code` session 狀態；LiveQuery 建立位於 `claude-send.mjs:1204–1258`。上述結論須保留問題清單所述操作範圍。
+- **時序與隔離檢查一致。** B5 分為 P2 的 bundle 核對及 P6 後的執行程序核對，進 V2 前才要求全部成立；B5 與§8.0 均以 host 主程序的 ppid 篩選。V8a 明列 `(2a)→(2b)→(2c)→(2d)`：先辨識主程序、核對資料目錄，再觸發 C0，最後核對 sidecar；全部通過才新增 Remote profile。
+- **C0 等候與停止規則可判定。** 已存在一個 sidecar 時略過觸發，非唯一即停止；觸發後每5秒查詢、最多6次、上限30秒，不送訊息或補做其他觸發。面板掛載、cwd、環境擷取及程序關係尚未實測，已有相應限制與停止處置。
+- **D：P4 補強正確且同步。** 第367–377行安全處理空 args，核對 `type == "stdio"`、`args[0] == "mcp"`，不符以 `STOP:`、退出碼2結束。輸出僅增加指定兩欄，沒有完整 args 或 env；第85行 H15、第217行 P4、第391–393行說明一致，失敗不寫 flag。
+- **E：核定內容一致。** 第103–114行 D1–D8 與核定紀錄相符；第531–536行納入三類解讀及不做 O1。第103行明寫「方案內容，**不是執行核准**」，沒有將核定轉為建置、服務或驗收授權。
+- **F：未發現新增的隔離或停止矛盾。** 修改沒有擴大既有 MCP 設定的移除範圍；仍限本次成功新增 flag、指定 workspace 及獨立 client 資料目錄。實際隔離效果仍待實機證據，不能由文件確認。
+
+**未驗證項目**
+
+本輪未修改任何檔案、未做 Git 寫入或 fetch、未建置、啟動服務或執行測試；未執行方案腳本或語法檢查，也未讀取 `~/.claude.json` 的值。
+
+GUI 掛載時機、多實例啟動、PID／環境擷取、30秒內啟動、C0 實際子程序、MCP 新增與移除、日常資料隔離，以及 V1–V8 實機結果均未驗證。第225行合成案例與紀錄分支保存狀態未獨立複核。`git show` 曾回報系統快取寫入遭沙箱拒絕，但所需原始碼內容均有回傳。
+
+審查結論：通過
+
+# G5 實機驗收方案：第 4 版審查通過與核定紀錄（2026-12-04）
+
+- 受審方案：`profile-id-g5-acceptance-plan-draft-20261204-r4.md`（SHA-256 `9fdf31c957301cf26d485fb629fd419b9da5957b3c24b103e1e7a1e4e83e6989`），原件以原檔名保存於本目錄 `plans/`，未修改
+- 審查者：Codex（`codex exec -s read-only`），第 4 輪，結論「通過」（無阻擋，3 項建議）
+- 檔案 SHA-256：codex-g5-plan-r4-prompt.md `da059959e30f35603a55c3ba13137bb9881d4e298c5264c1bf8bb19d0720f6cd`；review-g5-plan-r4.md `bd151c5cdade350e58cdfddeda64d7377e4014a51eaaaba60c838474b0514fd9`；codex-g5-plan-r4.log `8fb13ce03d0b038f62181af781dc860ecc3d66848465b6024f4a2ef8a6dc3f91`
+- 第 4 輪完整執行 log（`codex-g5-plan-r4.log`）依本次核准納入紀錄分支；第 1–3 輪 log 仍只保存在整合者本機（見 `g5-plan-approval.md`）
+- 前次核定（第 3 版）紀錄：`g5-plan-approval.md`，未修改
+
+## 使用者核定（2026-12-04 12:30，原文）
+
+> 核定 r4 審查通過；三項建議一併出 r5 修正後，做限定範圍複審。G5 仍未核准啟動。
+> 本次重算 r4 SHA-256 為 9fdf31c957301cf26d485fb629fd419b9da5957b3c24b103e1e7a1e4e83e6989，與回報一致；已讀第 4 輪審查紀錄，並抽查相關原始碼。
+> r5 只處理以下內容：
+> sidecar 時點：改為「建立並掛載本機 Claude 面板可觸發 sidecar；可能在前置 getSessionState 時已啟動」。不宣稱 P6 前必然不存在。
+> SDK 子程序限制：將「不啟動 SDK query／bridge」限於指定 C0 操作，明列 C0 不送訊息、不開模型清單。G5 其他受測 Claude terminal 也避免開模型清單，以免增加非目標 query；這是測試操作限制，不是產品限制。原始碼確認模型清單在符合條件時會建立獨立 SDK query，但是否實際干擾 §8.0，目前仍未驗證。
+> 腳本狀態：改為「尚未對真實資料執行；q-mcp.py 已做合成資料檢查，q-snapshot.py 僅做語法檢查」。本輪沒有重跑那些合成案例。
+> 順手修正審查指出的修訂紀錄索引 (2b) → (2a)，不改操作流程。
+> 複審限於 r4→r5 差異、上述措辭與操作限制、必要連動，不重開已通過的產品議題。D1–D8 維持前次核定。完成後回報 r5 雜湊與複審結果，再取得 G5 執行核准。
+> **核准由 Claude 將第 4 輪 prompt、審查紀錄、log，以及本次核定，存入兩個 repo 的 workflow-records，commit 並推送。**保留 r4 原件及其通過紀錄；此授權不包含整合分支、main、建置、服務啟動或 G6。
+> 本次僅做唯讀核對，沒有修改檔案、執行測試或 Git 寫入。
+
+## 狀態
+
+- G5 方案：第 4 版審查通過（已核定）；第 5 版（處理第 4 輪三項建議與索引更正）撰寫後送限定範圍複審
+- G5 執行：未核准（第 5 版複審結果回報後再取得核准）
+- G6：未核准
+
+exec
+/bin/zsh -lc "diff -u workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md | sed -n '40,73p'" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+ | H10 | 全新資料目錄下，直接執行已建好的執行檔（不經 runner）即可啟動並建立預設資料 | 推測；runner 的 `ensureIsolatedProfile()` 只在 `scripts/run-tauri-dev-local.mjs:143-191` 預先寫入資料 | 無法直接啟動 client → V8a 停止並回報（記為「環境不可行」）。**不改用 runner 重建 client**；若整合者要替代流程（例如以 runner 啟動 client，會再跑 prepare／build，須重做 P2 的建置核對），須另行核准，不在本方案內 |
+ | H11 | `BAT_AGENT_SESSION_ID` 等於 BAT terminal ID | r3 §6 第 2 點當時未查證；UA3 §2 結果顯示 C2 bridge 以其對應，A2 實測 binding 與畫面一致（handoff 結果 A2）。本方案以 profile snapshot 內 terminal id 為準交叉核對 | 不一致即回報 |
+ | H12 | Claude transcript 路徑可由 cwd 推得（`~/.claude/projects/` 下以路徑轉成的資料夾名；例如前次為 `-Users-eason-mailroom-test-20261202-ws`） | 推測，本次 cwd 含 `.scratch`，轉換規則（`.` 是否轉為 `-`）未查證 | transcript 只作補充證據，缺少不影響判定 |
+-| H13 | (a) macOS 上 `ps -E -o command= -p <PID>` 後接 `grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`，可只取出 BAT 程序的這兩個環境變數值；host 與 client 各自的 Tauri 主程序與 sidecar 程序（共 4 個 PID）都能以此取得其必要的鍵（主程序兩個鍵；sidecar 至少 `BAT_SIDECAR_DATA_DIR`，由 `command.env("BAT_SIDECAR_DATA_DIR", …)` 設定並繼承主程序的其他環境，`bat-agent-bridge/src/lib.rs:507-520`）。(b) **sidecar 不是 BAT 啟動時就存在**：bridge 在首次呼叫時才啟動 sidecar（`lib.rs:3-5` 檔頭說明；`call_with_emit` `:381-390` 先呼叫 `ensure_spawned` `:291-353`，後者在沒有存活的 handle 時才呼叫 `spawn_sidecar` `:507`）。(c) **可觸發 sidecar 的操作（原始碼證明）**：在**本機**（非 Remote）視窗建立 Claude Code terminal 時，對話面板掛載即呼叫 `ensureSessionStarted`（`ClaudeAgentPanel.tsx:2288-2300` 掛載 effect；`:2399` 起，新 terminal 無 `sdkSessionId` 時走到 `:2551-2552` 的 `host.claude.startSession`）→ Tauri `claude_start_session`（`commands/claude.rs:3859`；`remote_invoke_for_window` 對本機視窗不轉送，之後 `:3883` 檢查 cwd 為既有目錄、`:3903` dispatch）→ `ClaudeRuntimeRouter::start_session`（`:2925`；非 Codex 時 `:2973-2974` 呼叫 `sidecar_call("claude.startSession", …)`）→ `sidecar_call`（`:2909`）→ `call_sidecar_with_timeout_blocking`（`:2669`）→ `call_with_timeout`（`:119-128`，`state.call_with_emit`）→ `ensure_spawned` → `spawn_sidecar`。`claude.startSession` 只建立 session 狀態、不建 LiveQuery（`claude-session.mjs:146-185`），所以不送訊息就不會啟動 Claude SDK 子程序，也不會啟動 `agent-mailroom mcp` bridge。(d) Remote 視窗的呼叫一律轉送 host（`remote_invoke_for_window`），**不會**啟動 client 自己的 sidecar，因此 V8a 的 client sidecar 必須靠 client 本機視窗的 C0 觸發（§8 V8a (2c)） | (a) 已在撰寫第 2 版時以**非 BAT 程序**（本 session 的 shell 父程序，只取 `HOME=` 一個鍵）實測：`ps -E` 可列出同使用者程序的環境、`grep -o` 能只輸出指定鍵值；**對 BAT 程序（含 Tauri 主程序、sidecar 與其 `BAT_*` 值）未實測**；sidecar 繼承 `BAT_TAURI_DATA_DIR` 為讀碼推測；值含空白時會被截斷（本方案路徑不含空白）。(b)(c)(d) 為讀碼（BAT `3784520e`，撰寫第 4 版時以 `sed`／`grep` 核對行號），**未實測**；限制：面板是否在建立 terminal 後立即掛載（例如 terminal 未被選取時）屬 UI 行為推測；`startSession` 若因 cwd 不存在等原因在 `:3883` 之前失敗，則不會觸發 | **不走任何備援**（`lsof` 開啟檔案路徑不能分別證明主程序與 sidecar 的有效資料目錄，已刪除）。值無法取得 → V8a 記為「環境不可行」；值不符預期、或 host／client 相同 → 記為「不符」；兩者皆立即停止，不新增 Remote profile（§8 V8a）。(c) 的觸發操作做完仍找不到 sidecar（P6 的 host sidecar、V8a (2c) 的 client sidecar）→ 記為「環境不可行」並停止，**不在實機臨時補做其他觸發操作**（例如送訊息、開 Projects 面板），要改觸發方式須先修訂方案再送審 |
++| H13 | (a) macOS 上 `ps -E -o command= -p <PID>` 後接 `grep -o -E '(BAT_TAURI_DATA_DIR\|BAT_SIDECAR_DATA_DIR)=[^ ]*'`，可只取出 BAT 程序的這兩個環境變數值；host 與 client 各自的 Tauri 主程序與 sidecar 程序（共 4 個 PID）都能以此取得其必要的鍵（主程序兩個鍵；sidecar 至少 `BAT_SIDECAR_DATA_DIR`，由 `command.env("BAT_SIDECAR_DATA_DIR", …)` 設定並繼承主程序的其他環境，`bat-agent-bridge/src/lib.rs:507-520`）。(b) **sidecar 不是 BAT 啟動時就存在**：bridge 在首次呼叫時才啟動 sidecar（`lib.rs:3-5` 檔頭說明；`call_with_emit` `:381-390` 先呼叫 `ensure_spawned` `:291-353`，後者在沒有存活的 handle 時才呼叫 `spawn_sidecar` `:507`）。(c) **可觸發 sidecar 的操作（原始碼證明）**：建立並掛載**本機**（非 Remote）視窗的 Claude 對話面板可觸發 sidecar 啟動；sidecar 可能在前置的 `getSessionState` 時就已啟動，不一定由 `startSession` 首次啟動，也**不宣稱 P6 前必然不存在**。面板掛載即呼叫 `ensureSessionStarted`（`ClaudeAgentPanel.tsx:2288-2300` 掛載 effect；`:2399` 起）；其中 `:2428` 先呼叫 `host.claude.getSessionState` → Tauri `claude_get_session_state`（`commands/claude.rs:5028-5051`；本機視窗不轉送）→ `ClaudeRuntimeRouter::session_state`，其中 `:3497-3504` 呼叫 `sidecar_call("claude.getSessionState", …)`，同樣經下列 `sidecar_call` 之後的啟動機制；新 terminal 無 `sdkSessionId` 時再走到 `:2551-2552` 的 `host.claude.startSession`→ Tauri `claude_start_session`（`commands/claude.rs:3859`；`remote_invoke_for_window` 對本機視窗不轉送，之後 `:3883` 檢查 cwd 為既有目錄、`:3903` dispatch）→ `ClaudeRuntimeRouter::start_session`（`:2925`；非 Codex 時 `:2973-2974` 呼叫 `sidecar_call("claude.startSession", …)`）→ `sidecar_call`（`:2909`）→ `call_sidecar_with_timeout_blocking`（`:2669`）→ `call_with_timeout`（`:119-128`，`state.call_with_emit`）→ `ensure_spawned` → `spawn_sidecar`。`claude.startSession` 只建立 session 狀態、不建 LiveQuery（`claude-session.mjs:146-185`）。此結論**只適用於本次指定的 C0 操作**（只建立並顯示面板、不送訊息、不開模型清單）：該流程不由 `startSession` 建立 SDK query／bridge，不概括其他面板操作。例如開啟模型清單在符合條件時（面板尚未載入清單、非 Codex／agy session、sidecar 端無有效快取）會呼叫 `getSupportedModels`，建立獨立 SDK query（`ClaudeAgentPanel.tsx:2655-2662`；`claude-readonly.mjs:236-242,304-315`）；是否實際干擾 §8.0 的子程序判讀未驗證，因此 G5 一律不開模型清單（§2.1 第 8 點，測試操作限制，不是產品限制）。(d) Remote 視窗的呼叫一律轉送 host（`remote_invoke_for_window`），**不會**啟動 client 自己的 sidecar，因此 V8a 的 client sidecar 必須靠 client 本機視窗的 C0 觸發（§8 V8a (2c)） | (a) 已在撰寫第 2 版時以**非 BAT 程序**（本 session 的 shell 父程序，只取 `HOME=` 一個鍵）實測：`ps -E` 可列出同使用者程序的環境、`grep -o` 能只輸出指定鍵值；**對 BAT 程序（含 Tauri 主程序、sidecar 與其 `BAT_*` 值）未實測**；sidecar 繼承 `BAT_TAURI_DATA_DIR` 為讀碼推測；值含空白時會被截斷（本方案路徑不含空白）。(b)(c)(d) 為讀碼（BAT `3784520e`，撰寫第 4 版時以 `sed`／`grep` 核對行號；第 5 版新增的 `getSessionState`、模型清單相關行號以 `git show` 核對），**未實測**；實際由哪一個呼叫首次啟動 sidecar 未知，方案不依賴此點；限制：面板是否在建立 terminal 後立即掛載（例如 terminal 未被選取時）屬 UI 行為推測；`startSession` 若因 cwd 不存在等原因在 `:3883` 之前失敗，則不會經 `startSession` 觸發（前置 `getSessionState` 仍可能已觸發） | **不走任何備援**（`lsof` 開啟檔案路徑不能分別證明主程序與 sidecar 的有效資料目錄，已刪除）。值無法取得 → V8a 記為「環境不可行」；值不符預期、或 host／client 相同 → 記為「不符」；兩者皆立即停止，不新增 Remote profile（§8 V8a）。(c) 的觸發操作做完仍找不到 sidecar（P6 的 host sidecar、V8a (2c) 的 client sidecar）→ 記為「環境不可行」並停止，**不在實機臨時補做其他觸發操作**（例如送訊息、開 Projects 面板），要改觸發方式須先修訂方案再送審 |
+ | H14 | Claude SDK 子程序（claude CLI）是 sidecar（`node … server.mjs`）的子程序，可由 `ps -axo pid,ppid,lstart,comm` 的 ppid 找出，且其啟動環境以 H13 同法可取到 `BAT_AGENT_SESSION_ID`、`BAT_PROFILE_ID` 以對應 terminal | 推測；sidecar 在 `claude-send.mjs:1158-1174` 組 `queryOptions.env`，由 SDK 啟動子程序，但程序樹與對應方式未實測；sidecar 同時服務多個 session，子程序不只一個 | 無法把子程序對應到 A1 → 記為證據不足並停止（§8.0），不以「看起來有重啟」判定 |
+ | H15 | `claude mcp add -s local` 對 `~/.claude.json` 的寫入結構為 `projects["<$G/ws 完整路徑>"].mcpServers["agent-mailroom"] = {type: "stdio", command, args: ["mcp","--url",…,"--state-dir",…], env}` | 以 `jq` 只讀鍵名核對現有 `~/.claude.json` 內既有 MCP 項目：鍵為 `args`／`command`／`env`／`type`，`type` 為 `stdio`（未輸出任何值）；**本次新增項的實際寫入結果與專案節點的路徑鍵（是否為 realpath）未實測**，`q-mcp.py` 同時檢查 `$G/ws` 與其 realpath 兩種鍵；第 4 版起 `present` 模式以程式檢查 `type == "stdio"` 與 `args[0] == "mcp"`（§6.1） | P4 讀回：`q-mcp.py present` 不通過（含 `type` 或 `args[0]` 不符）即停止，不寫 `mcp-added.flag`，由整合者判斷（殘留設定不自動移除，§12）；通過後 A 仍以人工比對輸出 |
+ 
+@@ -96,7 +107,8 @@
+ 4. 各視窗用原生資料夾對話框加入 Workspace（資料夾一律選 `$G/ws`，見 §4）、新增 Claude Code terminal，並在 A 讀 snapshot 前按「Save Current」（準備步驟，每個視窗一次；見 H5、§6 P6）。
+ 5. 對 terminal 內的測試 agent 下指令（§7 的固定措辭）；工具權限確認只按允許並記次數（沿用 UA3 §3.3）。
+ 6. V4a 按 Workspace terminal 標題列的 `⟳`（tooltip `Restart terminal`，`renderer/src/components/MainPanel.tsx:164-170`）；V4b 按對話面板輸入區的 `↻ Reload`（`ClaudeAgentPanel.tsx:6249-6256`）；V5 在輸入框送出 `/clear`（`ClaudeAgentPanel.tsx:3366`）。
+-7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
++7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息、不開模型清單，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
++8. **測試操作限制（第 5 版新增，不是產品限制）**：G5 所有受測 Claude terminal（A1 等各情境 terminal、C0、R1）都不開對話面板的模型清單。原因：開啟模型清單在符合條件時會建立獨立 SDK query（H13 (c)），可能增加非目標的 SDK 子程序；是否實際干擾 §8.0 的子程序判讀未驗證。C0 誤開依 V8a 停止條件處理；其他 terminal 誤開時 A 如實記錄時間並回報整合者，§8.0 判讀時把該時段後新出現、無法對應目標操作的子程序標為「可能為非目標 query」，不據以判通過。
+ 
+ ### 2.2 需要整合者或使用者決定
+ 
+@@ -216,13 +228,13 @@
+ | P3 | U→A | U 執行（TTY 輸入 token）：`cd /Users/eason/playground/project/agent-mailroom-pse-integ && .venv/bin/agent-mailroom serve --port 18865 --database /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/mailroom.sqlite3 --bat-url wss://127.0.0.1:19876 --bat-fingerprint <P2 的值> 2>&1 \| tee /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/serve.log`。A 補 `curl -s http://127.0.0.1:18865/health`、serve 的 PID 與 args（核對 B8） | `evidence/p3-serve.txt`、`serve.log` |
+ | P4 | A | 前提：P0 已通過（含 `q-mcp.py absent` 退出碼 0）。(1) `cd /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws && claude mcp add -s local agent-mailroom -- /Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/agent-mailroom mcp --url http://127.0.0.1:18865 --state-dir /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/sessions`；(2) 讀回：`/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python -I /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/q-mcp.py /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws present`，只輸出必要欄位（`type`、`args[0]`、command、`--url`、`--state-dir` 值），不傾印 `~/.claude.json`（同 r3 S3）；腳本會驗證 `type` 為 `stdio`、`args[0]` 為 `mcp`、command 為 pse-integ 的 `.venv/bin/agent-mailroom`、`--url` 為 `http://127.0.0.1:18865`、`--state-dir` 為 `$G/sessions`，任一不符即 `STOP:` 並停止；H15：實際寫入結構未實測，A 另以人工逐項比對輸出與上述預期；(3) **只有 (1) 退出碼 0、(2) 退出碼 0 且無 `STOP:`、(3) 人工比對無誤時**，寫 `date '+%Y-%m-%dT%H:%M:%S%z' > /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/mcp-added.flag`（內容只含時間；這是 §12 判斷「本次是否新增」的唯一依據）。(1) 已執行但 (2)(3) 失敗 → 停止、不寫 flag，殘留設定不自動移除，列給使用者／整合者手動處理（§12 第 3 點） | `evidence/p4-mcp.txt`、`evidence/mcp-added.flag` |
+ | P5 | A | 建立 `evidence/` 內的工具指令備忘（兩支腳本已在 P0 建立，此處不再寫腳本）（只含下列唯讀查詢，不含 key 原文）：(a) **key_index 查詢**：用 `/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python -I` 以 `sqlite3.connect('file:<$G>/sessions/key_index.sqlite3?mode=ro', uri=True)` 讀 `key_index`（欄位 `room_id, member_name, runtime, profile_id, terminal_id, session_key, last_used_at`，`identity.py:105-117`），在記憶體算 `hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:12]`（`session_key` 是 SQLite TEXT，`identity.py:105-112`，不 encode 會型別錯誤），只輸出前 12 碼（同 r3 §3.1）；(b) **binding 查詢**：`sqlite3 -readonly <$G>/mailroom.sqlite3 "select room_id, profile_id, session_id, workspace, runtime, binding_state, last_error from bat_bindings"`（欄位見 `store.py:69-81`）；(c) **snapshot 查詢**：受測版 profile snapshot 是 version 2，terminal 在 `windows[].terminals[]`（不是頂層 `terminals[]`；`scripts/run-tauri-dev-local.mjs:128-141`、`src-tauri/crates/bat-app-storage/src/window_snapshot.rs:624-639`）。一律用 §6.1 的 `q-snapshot.py`（已於 P0 寫入並檢查語法；Mailroom venv python `-I`、唯讀）跨所有 windows 彙整 `terminals[].id/agentPreset/cwd`；`index.json`（`activeProfileIds`）另以 `cat` 唯讀記錄。**檔案不存在、解析失敗、version 不是 2、或找不到預期 terminal → 記為「證據不足」並停止，不得視為空集合**。以 SQLite 唯讀模式讀 WAL 資料庫可能暫時產生 `-wal`／`-shm`（r3 handoff 附註，推測為讀取所致，最後連線關閉後消失） | `evidence/p5-queries.txt` |
+-| P6 | U→A | U 在主視窗（profile `tauri-dev-local`）建立 Claude Code terminal（preset `claude-code`，Mailroom 只認 `claude-code`／`claude-code-worktree`，`bat.py:17`），接著**先按 Save Current**（準備步驟，只此一次）。A 以 §6.1 的 `q-snapshot.py` 讀 `tauri-dev-local` snapshot（`--new /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws`，P6 預定查詢一次；P6 尚無已知 id，不加 `--known`），記錄新增的 terminal id 為 **A1**；找不到恰好一筆符合者 → 記為「證據不足」並停止，不得補按 Save Current 重試。之後 A 執行 §3.2 B5 (ii)：建立 A1 會經 `startSession` 觸發 host sidecar 首次啟動（H13 (c)），以 ppid＝host 主程序 PID 找出 sidecar 並核對路徑；找不到或不唯一 → 記為「環境不可行」並停止，不補做其他觸發操作 | 併入 V2 證據；B5 (ii) 寫入 `evidence/p2-build.txt` 追加段 |
++| P6 | U→A | U 在主視窗（profile `tauri-dev-local`）建立 Claude Code terminal（preset `claude-code`，Mailroom 只認 `claude-code`／`claude-code-worktree`，`bat.py:17`），接著**先按 Save Current**（準備步驟，只此一次）。A 以 §6.1 的 `q-snapshot.py` 讀 `tauri-dev-local` snapshot（`--new /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws`，P6 預定查詢一次；P6 尚無已知 id，不加 `--known`），記錄新增的 terminal id 為 **A1**；找不到恰好一筆符合者 → 記為「證據不足」並停止，不得補按 Save Current 重試。之後 A 執行 §3.2 B5 (ii)：建立並掛載 A1 的本機 Claude 面板可觸發 host sidecar（可能在前置 `getSessionState` 時已啟動，`startSession` 亦經相同啟動機制；不假設 P6 前必然不存在，H13 (c)），以 ppid＝host 主程序 PID 找出 sidecar 並核對路徑；找不到或不唯一 → 記為「環境不可行」並停止，不補做其他觸發操作 | 併入 V2 證據；B5 (ii) 寫入 `evidence/p2-build.txt` 追加段 |
+ 
+ ### 6.1 唯讀查詢腳本（P0 建立並檢查；P0、P4、P5、各情境與 §12 使用）
+ 
+ **路徑簡寫（僅限本文書寫）**：`$G`＝`/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5`；`$PY`＝`/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python`。實際執行時一律展開為完整路徑，不依賴 shell 變數。
+ 
+-兩支腳本**在 P0 步驟 (3)**（`$G` 與 `evidence/` 建立之後、第一次使用之前）由 A 以 Write 工具逐字寫入 `$G/evidence/q-snapshot.py`、`$G/evidence/q-mcp.py`，並用 `$PY -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" <腳本完整路徑>` 做語法檢查；不通過即停止並回報整合者（不自行改寫語意）。兩者只用標準函式庫，只讀檔、不寫入任何 BAT／Claude 資料，輸出已限縮為必要欄位。**兩支腳本尚未實際執行**（撰寫第 4 版時對下列兩個程式碼區塊重新做 `ast.parse` 語法檢查，通過；另把 `q-mcp.py` 逐字抽出，以 `HOME` 指向 `.scratch/profile-id-r5/g5/r4-check/home` 的**合成** `.claude.json`（未讀取真實 `~/.claude.json`）跑 6 例：`present` 模式 `type=stdio`＋`args[0]=mcp` → `OK`、退出碼 0；`type=sse`、缺 `type`（null）→ `STOP: type mismatch`；`args[0]=serve`、args 不含子命令 → `STOP: args[0] mismatch`；`absent` 模式遇同名鍵 → `STOP: same-name key already exists`，以上 STOP 退出碼皆 2，輸出皆不含 `env`。對真實 `~/.claude.json` 與 `q-snapshot.py` 的行為仍未實測，列為未驗證）。
++兩支腳本**在 P0 步驟 (3)**（`$G` 與 `evidence/` 建立之後、第一次使用之前）由 A 以 Write 工具逐字寫入 `$G/evidence/q-snapshot.py`、`$G/evidence/q-mcp.py`，並用 `$PY -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" <腳本完整路徑>` 做語法檢查；不通過即停止並回報整合者（不自行改寫語意）。兩者只用標準函式庫，只讀檔、不寫入任何 BAT／Claude 資料，輸出已限縮為必要欄位。**兩支腳本尚未對真實資料執行；`q-mcp.py` 已做合成資料檢查，`q-snapshot.py` 僅做語法檢查**（以下為撰寫第 4 版時的結果，撰寫第 5 版時沒有重跑：對下列兩個程式碼區塊重新做 `ast.parse` 語法檢查，通過；另把 `q-mcp.py` 逐字抽出，以 `HOME` 指向 `.scratch/profile-id-r5/g5/r4-check/home` 的**合成** `.claude.json`（未讀取真實 `~/.claude.json`）跑 6 例：`present` 模式 `type=stdio`＋`args[0]=mcp` → `OK`、退出碼 0；`type=sse`、缺 `type`（null）→ `STOP: type mismatch`；`args[0]=serve`、args 不含子命令 → `STOP: args[0] mismatch`；`absent` 模式遇同名鍵 → `STOP: same-name key already exists`，以上 STOP 退出碼皆 2，輸出皆不含 `env`。對真實 `~/.claude.json` 與 `q-snapshot.py` 的行為仍未實測，列為未驗證）。
+ 
+ **`q-snapshot.py`（snapshot 查詢；version 2，terminal 在 `windows[].terminals[]`）**
+ 
+
+exec
+/bin/zsh -lc "git -C /Users/eason/playground/external/better-agent-terminal-pe-integ show \"3784520e5e36397d1a5e1f70408c1acbc1db4fa4:node-sidecar/src/handlers/claude-readonly.mjs\" | grep -n '"'^'"' | sed -n '220,255p;285,342p'" in /Users/eason/playground/project/bat-mailroom
+exec
+/bin/zsh -lc "git -C /Users/eason/playground/external/better-agent-terminal-pe-integ show \"3784520e5e36397d1a5e1f70408c1acbc1db4fa4:renderer/src/lib/host-api.ts\" | grep -n '"'^'"' | sed -n '950,985p'" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-VtJMwxUv' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-LVFEnjq8' (errno=Operation not permitted)
+220://     on accountSwitch / accountRemove via invalidateAccountMetadataCache.
+221://
+222:// The cache also de-dupes concurrent calls: if two panel mounts hit
+223:// the same key simultaneously, they share the in-flight promise so we
+224:// only spawn the SDK subprocess once.
+225:const META_CACHE_TTL_MS = 5 * 60 * 1000
+226:const metaCache = new Map()  // key → { value, ts, inflight }
+227:
+228:// An empty command/agent list is an answer we must not remember. readFromLiveQuery
+229:// returns [] both when the session genuinely has nothing and — far more often —
+230:// when it was asked before any turn had spawned a CLI to ask. Caching that for
+231:// five minutes is what kept Claude Code's own commands, plugin commands and
+232:// skills out of the slash menu: the panel asks once on mount, gets [] because no
+233:// query is live yet, and the query coming up a second later could not dislodge it.
+234:const isNonEmptyList = (value) => Array.isArray(value) && value.length > 0
+235:
+236:async function cachedSdkRead(key, build, worthCaching) {
+237:  const now = Date.now()
+238:  const entry = metaCache.get(key)
+239:  if (entry && entry.value !== undefined && now - entry.ts < META_CACHE_TTL_MS) {
+240:    return entry.value
+241:  }
+242:  if (entry?.inflight) return entry.inflight
+243:  const pending = { value: entry?.value, ts: entry?.ts ?? 0, inflight: null }
+244:  metaCache.set(key, pending)
+245:  const inflight = (async () => {
+246:    try {
+247:      const value = await build()
+248:      if (worthCaching && !worthCaching(value)) {
+249:        // Hand the value back but leave the slot cold, so the next caller asks
+250:        // again rather than inheriting a placeholder.
+251:        if (metaCache.get(key) === pending) metaCache.set(key, { value: undefined, ts: 0, inflight: null })
+252:        return value
+253:      }
+254:      if (metaCache.get(key) === pending) metaCache.set(key, { value, ts: Date.now(), inflight: null })
+255:      return value
+285:  metaCache.delete(`getAccountInfo:${sessionId}`)
+286:}
+287:
+288:// Test hook: clear the cache so tests can verify cold-path behaviour
+289:// without restarting the module.
+290:export function __resetMetadataCacheForTests() {
+291:  metaCache.clear()
+292:}
+293:
+294:// Returns the builtin claude model list, optionally augmented with
+295:// SDK-discovered models when @anthropic-ai/claude-agent-sdk is
+296:// importable. Builtin entries are always present and tagged source:
+297:// 'builtin'; SDK entries are tagged source: 'sdk' and de-duped against
+298:// the builtin values (including [1m] variants). Mirrors the Electron
+299:// claudeAgentManager.getSupportedModels() behaviour, including the
+300:// "SDK fails → builtins-only" fallback.
+301://
+302:// In release builds without bundled node_modules, the SDK import will
+303:// fail and we silently return builtins. Drift guard test still applies.
+304:registerHandler('claude.getSupportedModels', async (params) => {
+305:  const sessionId = String(params?.sessionId ?? '')
+306:  if (isCodexSession(sessionId)) return getCodexSupportedModels()
+307:  if (isAgyAgentPreset(params?.agentPreset) || isAgySession(sessionId)) return getAgySupportedModels(params)
+308:  return cachedSdkRead('getSupportedModels', async () => {
+309:    const builtins = CLAUDE_BUILTIN_MODELS.map(m => ({ ...m, source: 'builtin' }))
+310:    try {
+311:      const sdk = await loadAnthropicSdk()
+312:      if (!sdk) return builtins
+313:      const dedupKeys = new Set(CLAUDE_BUILTIN_DEDUP_KEYS)
+314:      const instance = sdk.query({ prompt: '', options: { cwd: '/', env: oneShotQueryEnv() } })
+315:      const sdkModels = await instance.supportedModels()
+316:      const sdkFiltered = (Array.isArray(sdkModels) ? sdkModels : [])
+317:        .filter(m => m && typeof m.value === 'string'
+318:          && !dedupKeys.has(m.value)
+319:          && !dedupKeys.has(`${m.value}[1m]`))
+320:        .map(m => ({ ...m, source: 'sdk' }))
+321:      return [...builtins, ...sdkFiltered]
+322:    } catch {
+323:      return builtins
+324:    }
+325:  })
+326:})
+327:// getSupportedCommands / getSupportedAgents / getAccountInfo all read
+328:// from the live `session.currentQuery` instance — the Query that was
+329:// created by claude.sendMessage and has been alive since. The SDK's
+330:// .supportedCommands() / .supportedAgents() / .accountInfo() are all
+331:// `return (await this.initialization).<field>` reads against that
+332:// Query's already-resolved init promise, so the call costs ~0ms.
+333://
+334:// This mirrors electron/claude-agent-manager.ts:2079-2099 exactly:
+335:// when no session has run a query yet, return the inert default
+336:// ([] / null) instead of spawning a fresh SDK subprocess (which costs
+337:// ~4s on Windows and is wasted work — the renderer panel re-fetches
+338:// after the first claude:status event arrives anyway, by which point
+339:// session.currentQuery exists).
+340://
+341:// Pre-fix bench (Windows): each handler spawned its own fresh
+342:// sdk.query() → 3.7-5.5s per call → ~16s for the 4-RPC panel-mount
+
+ succeeded in 0ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-FgN5Xf1M' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-LEKx6sQY' (errno=Operation not permitted)
+fatal: path 'renderer/src/lib/host-api.ts' does not exist in '3784520e5e36397d1a5e1f70408c1acbc1db4fa4'
+
+exec
+/bin/zsh -lc "git -C /Users/eason/playground/external/better-agent-terminal-pe-integ show \"3784520e5e36397d1a5e1f70408c1acbc1db4fa4:src-tauri/src/commands/claude.rs\" | grep -n '"'^'"' | sed -n '3490,3510p;5028,5055p'" in /Users/eason/playground/project/bat-mailroom
+exec
+/bin/zsh -lc "git -C /Users/eason/playground/external/better-agent-terminal-pe-integ show \"3784520e5e36397d1a5e1f70408c1acbc1db4fa4:renderer/src/components/ClaudeAgentPanel.tsx\" | grep -n '"'^'"' | sed -n '2288,2300p;2399,2445p;2548,2565p;2648,2674p'" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-I7ulRF4t' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-jA4DbYSA' (errno=Operation not permitted)
+3490:        // The snapshot is a fallback, never a substitute. It carries no
+3491:        // isStreaming, streamingText, messages or pending-prompt fields at all
+3492:        // (see AgentNotificationSession), and a caller reads a missing
+3493:        // isStreaming as false — so preferring it reported a mid-turn session
+3494:        // as idle, and hid the question a blocked turn is waiting on from the
+3495:        // one probe that exists to recover it. Ask the sidecar, which owns
+3496:        // every live Claude session, and fall back only when it has nothing.
+3497:        let snapshot = notification_cmd::get_agent_session_snapshot(&self.app, &session_id);
+3498:        let from_sidecar = self
+3499:            .sidecar_call(
+3500:                "claude.getSessionState",
+3501:                json!({ "sessionId": session_id }),
+3502:                DEFAULT_TIMEOUT,
+3503:            )
+3504:            .await;
+3505:        match (from_sidecar, snapshot) {
+3506:            (Ok(Value::Null), Some(session)) | (Err(_), Some(session)) => {
+3507:                Ok(session_state_from_notification_snapshot(&session))
+3508:            }
+3509:            (result, _) => result,
+3510:        }
+5028:pub async fn claude_get_session_state(
+5029:    app: AppHandle,
+5030:    window: WebviewWindow,
+5031:    state: State<'_, SidecarState>,
+5032:    codex_state: State<'_, CodexAppServerState>,
+5033:    session_id: String,
+5034:    agent_preset: Option<String>,
+5035:) -> Result<Value, BridgeError> {
+5036:    if let Some(result) = remote_invoke_for_window(
+5037:        &HostContext::from_app(app.clone()),
+5038:        &state,
+5039:        &window,
+5040:        "agent:get-session-state",
+5041:        vec![json!(session_id.clone()), json!(agent_preset.clone())],
+5042:        DEFAULT_TIMEOUT,
+5043:    )
+5044:    .await
+5045:    {
+5046:        return result;
+5047:    }
+5048:    ensure_local_agent_session_access(&app, &window, &session_id)?;
+5049:    ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
+5050:        .session_state(session_id, agent_preset)
+5051:        .await
+5052:}
+5053:
+5054:#[cfg(feature = "desktop")]
+5055:#[tauri::command]
+
+ succeeded in 0ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-MQ4RKVdF' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-DkoYmFDP' (errno=Operation not permitted)
+2288:  // Start session on mount (guarded against StrictMode double-mount)
+2289:  // If a saved sdkSessionId exists (from a previous /resume), auto-resume that session
+2290:  useEffect(() => {
+2291:    const stag = `[Claude:${sessionId.slice(0, 8)}]`
+2292:    const dlog = (...args: unknown[]) => host.debug.log(...args)
+2293:    let cancelled = false
+2294:    let retryTimer: ReturnType<typeof setTimeout> | undefined
+2295:    const retryBackoff = createBackoff()
+2296:    cancelStartedSessionCleanup(sessionId)
+2297:    dlog(`${stag} mount effect: inSet=${startedSessions.has(sessionId)} promise=${startedSessionPromises.has(sessionId)}`)
+2298:    const initialize = async () => {
+2299:      try {
+2300:        await ensureSessionStarted()
+2399:  const ensureSessionStarted = useCallback(async () => {
+2400:    const existingStart = startedSessionPromises.get(sessionId)
+2401:    if (existingStart) {
+2402:      await existingStart
+2403:      // A reconnect or a bounded-LRU remount can keep the module-level start
+2404:      // promise while creating a new panel with no renderer history. Continue
+2405:      // once per mounted panel so it can inspect/replay the transcript;
+2406:      // ordinary sends still take the fast return.
+2407:      const historyAttached = isRemoteConnected
+2408:        ? remoteHistoryAttachedRef.current
+2409:        : localHistoryAttachedRef.current
+2410:      if (historyAttached) return
+2411:    }
+2412:
+2413:    const startPromise = (async () => {
+2414:      const stag = `[Claude:${sessionId.slice(0, 8)}]`
+2415:      const dlog = (...args: unknown[]) => host.debug.log(...args)
+2416:      await waitForTauriAgentListeners()
+2417:      const terminalState = workspaceStore.getState().terminals.find(t => t.id === sessionId)
+2418:      const savedSdkSessionId = terminalState?.sdkSessionId
+2419:      const savedModel = normalizeClaudeModelSelection(terminalState?.model)
+2420:      const apiVersion = terminalState?.agentPreset === 'claude-code-v2' ? 'v2' as const : 'v1' as const
+2421:      const useWorktree = terminalState?.agentPreset === 'claude-code-worktree' || !!terminalState?.worktreePath
+2422:      const globalSettings = settingsStore.getSettings()
+2423:      const effectiveModel = normalizeClaudeModelSelection(currentModel || savedModel || globalSettings.defaultClaudeModel)
+2424:      const effectiveEffortMode = effortLevel || globalSettings.defaultEffort || 'high'
+2425:      const effectiveEffort = effortLevelForClaudeMode(effectiveEffortMode) || 'high'
+2426:      const effectiveUltracode = isUltracodeEffortMode(effectiveEffortMode)
+2427:
+2428:      const existingState = await host.claude.getSessionState(sessionId).catch(() => null)
+2429:      const existingMessages = existingState && Array.isArray(existingState.messages)
+2430:        ? existingState.messages
+2431:        : []
+2432:      // Remote clients always reattach through clientResume. It is
+2433:      // non-destructive (it never tears down a turn the host still has in
+2434:      // flight) and resolves the transcript by exact SDK id, so it also works
+2435:      // when the host sidecar holds no in-memory record — precisely the case
+2436:      // where resumeSession would instead rebuild the session, skip the global
+2437:      // history lookup, and leave the panel blank while the host keeps
+2438:      // streaming.
+2439:      // Local clients normally hydrate from getSessionState, but an idle panel
+2440:      // may have been evicted by the bounded terminal LRU while its sidecar
+2441:      // only retains the SDK identity. In that empty-snapshot case, replay the
+2442:      // persisted transcript non-destructively instead of rendering blank.
+2443:      // Either way there has to be something to replay — a host record or a
+2444:      // saved SDK id. With neither this is a brand-new session, so fall
+2445:      // through to startSession.
+2548:        }
+2549:      }
+2550:
+2551:      dlog(`${stag} ensureSessionStarted: startSession`)
+2552:      await host.claude.startSession(sessionId, {
+2553:        cwd,
+2554:        permissionMode,
+2555:        model: effectiveModel,
+2556:        effort: effectiveEffort,
+2557:        ...(effectiveUltracode ? { ultracode: true } : {}),
+2558:        apiVersion,
+2559:        agentPreset: terminalState?.agentPreset,
+2560:        ...(isCodexSession ? { codexSandboxMode, codexApprovalPolicy } : {}),
+2561:        ...(useWorktree ? { useWorktree: true, worktreePath: terminalState?.worktreePath, worktreeBranch: terminalState?.worktreeBranch } : {}),
+2562:        ...(getAutoCompactWindowForModel(effectiveModel, globalSettings.autoCompactWindow) ? { autoCompactWindow: getAutoCompactWindowForModel(effectiveModel, globalSettings.autoCompactWindow)! } : {}),
+2563:      })
+2564:      if (isRemoteConnected) {
+2565:        remoteHistoryAttachedRef.current = true
+2648:          timestamp: Date.now(),
+2649:        }])
+2650:      } catch { /* silent — detection is best-effort UX */ }
+2651:    })()
+2652:    return () => { cancelled = true }
+2653:  }, [sessionId, cwd, isCodexSession])
+2654:
+2655:  // Fetch supported models on demand when model list is opened (no session required)
+2656:  useEffect(() => {
+2657:    if (showModelList && availableModels.length === 0) {
+2658:      host.claude.getSupportedModels(sessionId).then((models: ModelInfo[]) => {
+2659:        if (models && models.length > 0) setAvailableModels(models)
+2660:      }).catch(() => {})
+2661:    }
+2662:  }, [showModelList])  // eslint-disable-line react-hooks/exhaustive-deps
+2663:
+2664:  // The runtime speaks one flat preset id per model × compact-window pair; the
+2665:  // picker splits that product back into a row per model with the windows as
+2666:  // pills. Codex models carry no preset suffix, so they keep the flat rows.
+2667:  const modelRows = useMemo(() => groupClaudeModelRows(availableModels), [availableModels])
+2668:  const activeModelRow = useMemo(() => {
+2669:    const idx = modelRows.findIndex(row =>
+2670:      row.key === currentModel || row.options.some(option => option.value === currentModel))
+2671:    return idx >= 0 ? idx : 0
+2672:  }, [modelRows, currentModel])
+2673:  // Compact window of the current selection, or undefined when the model has
+2674:  // no presets. Carried over when the user switches models.
+
+codex
+新增的 `getSessionState` 引用成立：它先於 `startSession`，也會進入 sidecar 呼叫。模型清單確有獨立的 SDK query 路徑；我正在核對其前置條件，以及誤開清單的處置是否與既有「證據不足即停止」規則一致。
+
+exec
+/bin/zsh -lc "diff -u workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md | grep '"'^@@'"'" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+@@ -4,20 +4,31 @@
+@@ -80,7 +91,7 @@
+@@ -96,7 +107,8 @@
+@@ -216,13 +228,13 @@
+@@ -416,7 +428,7 @@
+@@ -513,10 +525,10 @@
+@@ -577,7 +589,8 @@
+
+exec
+/bin/zsh -lc "grep -n '"'^'"' workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md | sed -n '96,116p;420,451p;542,600p'" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+96:| H15 | `claude mcp add -s local` 對 `~/.claude.json` 的寫入結構為 `projects["<$G/ws 完整路徑>"].mcpServers["agent-mailroom"] = {type: "stdio", command, args: ["mcp","--url",…,"--state-dir",…], env}` | 以 `jq` 只讀鍵名核對現有 `~/.claude.json` 內既有 MCP 項目：鍵為 `args`／`command`／`env`／`type`，`type` 為 `stdio`（未輸出任何值）；**本次新增項的實際寫入結果與專案節點的路徑鍵（是否為 realpath）未實測**，`q-mcp.py` 同時檢查 `$G/ws` 與其 realpath 兩種鍵；第 4 版起 `present` 模式以程式檢查 `type == "stdio"` 與 `args[0] == "mcp"`（§6.1） | P4 讀回：`q-mcp.py present` 不通過（含 `type` 或 `args[0]` 不符）即停止，不寫 `mcp-added.flag`，由整合者判斷（殘留設定不自動移除，§12）；通過後 A 仍以人工比對輸出 |
+97:
+98:## 2. 需要使用者操作／決定的事項
+99:
+100:### 2.1 需要使用者親自操作（GUI 與互動輸入）
+101:
+102:沿用 r3／UA3 的分工：agent 只做唯讀查詢與寫證據，BAT 啟動、token 輸入、所有 GUI 點擊與對測試 agent 的對話由使用者進行。**本次 GUI 步驟比前次多**，估計包含：
+103:
+104:1. 在自己的終端機執行 BAT 建置＋啟動指令（P2）、Mailroom serve 指令並在 TTY 輸入 token（P3）。
+105:2. 在 BAT 設定 Remote Access 埠 19876 並告知 fingerprint（同 r3 S1）。
+106:3. Profiles 面板：開啟 `default` 視窗、新增 local profile `Profile B` 並開啟視窗（V1、V3）。
+107:4. 各視窗用原生資料夾對話框加入 Workspace（資料夾一律選 `$G/ws`，見 §4）、新增 Claude Code terminal，並在 A 讀 snapshot 前按「Save Current」（準備步驟，每個視窗一次；見 H5、§6 P6）。
+108:5. 對 terminal 內的測試 agent 下指令（§7 的固定措辭）；工具權限確認只按允許並記次數（沿用 UA3 §3.3）。
+109:6. V4a 按 Workspace terminal 標題列的 `⟳`（tooltip `Restart terminal`，`renderer/src/components/MainPanel.tsx:164-170`）；V4b 按對話面板輸入區的 `↻ Reload`（`ClaudeAgentPanel.tsx:6249-6256`）；V5 在輸入框送出 `/clear`（`ClaudeAgentPanel.tsx:3366`）。
+110:7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息、不開模型清單，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
+111:8. **測試操作限制（第 5 版新增，不是產品限制）**：G5 所有受測 Claude terminal（A1 等各情境 terminal、C0、R1）都不開對話面板的模型清單。原因：開啟模型清單在符合條件時會建立獨立 SDK query（H13 (c)），可能增加非目標的 SDK 子程序；是否實際干擾 §8.0 的子程序判讀未驗證。C0 誤開依 V8a 停止條件處理；其他 terminal 誤開時 A 如實記錄時間並回報整合者，§8.0 判讀時把該時段後新出現、無法對應目標操作的子程序標為「可能為非目標 query」，不據以判通過。
+112:
+113:### 2.2 需要整合者或使用者決定
+114:
+115:第 4 版起 D1–D8 皆已由使用者核定（2026-12-04 12:16，`g5-plan-approval.md`）。核定的是方案內容，**不是執行核准**：G5 的建置、服務啟動與驗收仍待第 4 版審查後另行核准。
+116:
+420:
+421:| 代號 | 位置 | 成員名 |
+422:|---|---|---|
+423:| A1 | 主視窗（profile `tauri-dev-local`） | `A1` |
+424:| D1 | `default` 視窗 | `D1` |
+425:| B1 | `profile-b` 視窗 | `B1` |
+426:| A2 | 主視窗另開的第二個 terminal（V3 讀值、V7 使用，V7 前不綁定） | `E1`（只在 V7 嘗試） |
+427:| R1 | V8a：client 實例的遠端視窗內新開 terminal（實際跑在 host） | — |
+428:
+429:### 8.0 操作完成證據門檻（V4a、V4b、V5 共用）
+430:
+431:只讀到相同的 env 值，不能證明 Restart／Reload／`/clear` 真的發生（沒重啟的 session 也會讀到同樣的值）。因此每個操作前後，A 分開記錄下列三類，並先判定「操作確實完成」，才可用 R-ENV 的值作為該情境的結論。**判定時點依各操作「何時才建立新 SDK 子程序」而不同**（見下表）：Restart 與 `/clear` 只重設 session 狀態，新 query 與 SDK 子程序要等下一次送訊息才建立，所以必須先送 R-ENV 再核對；Reload 在操作內就重建 query，完成後即可核對。受測 terminal 一律不開模型清單（§2.1 第 8 點；測試操作限制，避免另建非目標 SDK query 混入子程序判讀，實際是否干擾未驗證）。
+432:
+433:1. **SDK 子程序（claude CLI 子程序）**：以 B5 (ii) 的方法（`ps -axo pid,ppid,args | grep server.mjs`，取 ppid＝host 主程序 PID 者）找 host sidecar PID，再以 `ps -axo pid,ppid,lstart,comm` 找其子程序（H14）；對每個候選以 H13 同法只取白名單環境（`ps -E -o command= -p <PID> | grep -o -E '(BAT_AGENT_SESSION_ID|BAT_PROFILE_ID)=[^ ]*'`），留下 `BAT_AGENT_SESSION_ID` 等於該 terminal id 者，記錄其 PID 與 `lstart`（啟動時間）。sidecar 同時服務多個 session，必須靠這個環境值對應到 A1，不得用「最新的子程序」猜。
+434:2. **bridge PID**：該 SDK 子程序底下的 `agent-mailroom mcp`（可執行檔在 `agent-mailroom-pse-integ/.venv/bin/`、`--state-dir` 在 `$G/sessions`）的 PID、ppid、`lstart`。
+435:3. **terminal ID**：操作前取自 §6.1 的 snapshot 查詢；操作後取自 R-ENV 的 `BAT_AGENT_SESSION_ID`（H11），snapshot 再讀只作補充（唯讀，不得再按 Save Current；與 R-ENV 不一致時如實記錄，以 R-ENV 為準）。
+436:
+437:| 操作 | 新 SDK 子程序何時建立 | 時序與「完成」的判準（全部成立） | 依據 |
+438:|---|---|---|---|
+439:| V4a Restart | **不在按下 Restart 時**：`stopSession`→`startSession` 只建立／儲存 session 狀態，不建 LiveQuery；query 與子程序在下一次送訊息時由 `ensureLiveQuery` 建立 | 時序：按 Restart → 確認 UI 與 snapshot 操作回報（Restart 無錯誤、terminal 回到可輸入；**此時不核對新子程序，不得以「尚無新 SDK 子程序」判證據不足**）→ U 送 R-ENV（觸發新 query）→ R-ENV 回覆後才核對：操作前的 SDK 子程序已不存在，且新 SDK 子程序存在（PID 不同、`lstart` 較晚、`BAT_AGENT_SESSION_ID` 等於 terminal id、`BAT_PROFILE_ID` 為預期值）；bridge PID 預期隨之改變（推測；若 SDK 子程序已更新而 bridge 未變，如實記錄，不單獨判失敗） | `WorkspaceView.tsx:1170-1190`：stop → start；`claude-session.mjs:112-185`（建立 session 狀態的段落 `:146-185`，無 LiveQuery）；`claude-send.mjs:1204-1258`（`ensureLiveQuery` 建 query） |
+440:| V4b Reload | **Reload 內**：`reloadClaudeSession` abort → `closeLiveQuery` → 自行呼叫 `ensureLiveQuery` 並等 `initializationResult()`，不需送訊息 | 時序：按 `↻ Reload` → 面板不再顯示 `Reloading…` 且 `reloadSession` 回報完成 → 核對：操作前的 SDK 子程序已結束，並出現新的 SDK 子程序（PID 不同、`lstart` 較晚、環境值對應 A1）→ U 送 R-ENV 確認值。若 Reload 完成後找不到新子程序（子程序於此時建立屬讀碼推測），**只做一次**預定的補核對：R-ENV 回覆後再核對一次，仍不成立才記證據不足；bridge PID 同上預期、如實記錄 | `claude-send.mjs:1291-1370`（`reloadClaudeSession`，回傳 `ok: true` 於 `:1355` 附近）、`:1204-1258` |
+441:| V5 `/clear` | 下一次送訊息（R-ENV）時 | 時序：`/clear` → 送 R-ENV（觸發新 session）→ R-ENV 回覆後核對：操作前的 SDK 子程序已結束，並出現新的 SDK 子程序（PID 不同、`lstart` 較晚、環境值對應 A1） | `claude-session.mjs:688-707`（`claude.resetSession` 關閉 live query 並刪除 session 紀錄，下次 start 重建）；`ClaudeAgentPanel.tsx:3366-3385` |
+442:
+443:任一類無法取得、SDK 子程序無法對應到 A1（H13／H14 不成立）、或「新舊 PID 相同」無法排除操作未生效 → **記為「證據不足」並停止**：保存當下證據、回報整合者，不判該情境通過，也不判為產品不符，不重做操作以求通過。terminal ID 在操作後與操作前不同，依 §8 V4a／V5 的停止條件處理（停測，不放寬 r6 V6）。
+444:
+445:### V2 非 default profile（U5 原情境）
+446:
+447:| 項 | 內容 |
+448:|---|---|
+449:| 操作 | (1) P6 完成（含 Save Current），A 已以 §6.1 腳本記錄 A1 id、preset（退出碼 0、無 `STOP:` 且恰好一筆新 terminal，否則記為「證據不足」並停止，不進入本情境）；進入前須滿足 §3.2 的「進 V2 前」各項。(2) U 對 A1 下 §7 綁定指令（成員 `A1`，**不給 profile**），拿到 `room_id`。(3) A 當下查 `bat_bindings`、`key_index`、key 雜湊前 12 碼，並核對 bridge 程序的可執行檔路徑與 `--state-dir`（B8 的 bridge 部分）。(4) U 對 A1 下 R-ENV。(5) 補充證據：A1 的畫面或 transcript（H12）顯示 agent 自行執行 `printenv` 後才呼叫 `create_room`（判斷「自行取得」） |
+450:| 預期 | `printenv` 的 `BAT_PROFILE_ID=tauri-dev-local`、`BAT_AGENT_SESSION_ID`＝snapshot 內 A1 id（H11）；`create_room` 成功；`bat_bindings` 該列 `profile_id=tauri-dev-local`、`session_id`＝A1 id、`runtime=claude`、`binding_state` 為確認狀態、`last_error` 空；`key_index` 1 列且 `profile_id=tauri-dev-local`、`terminal_id`＝A1 id；`notification_status` 的 `worker_enabled: true`；全程使用者沒有提供 profile 值 |
+451:| 證據 | `evidence/v2-a1.txt`：snapshot 的 A1 id／preset、`room_id`、`bat_binding`（白名單欄位）、`worker_enabled`、key 雜湊前 12 碼、三項查詢輸出、R-ENV 輸出、提示次數與內容、權限確認次數、起訖時間 |
+542:| **cargo fmt／clippy** | r6 §4 的 BAT Rust 檢查指令是 `pnpm run check:tauri-rust`、`pnpm run test:tauri-rust` 與 headless 測試，沒有 `cargo fmt --check`／`cargo clippy`；本方案不建置以外的檢查、不跑測試 | 後續：由整合者決定是否在 G6 前另跑（`cargo fmt --check` 不改檔；`clippy` 會編譯），或確認 CI 是否涵蓋（未查證） |
+543:| **真實 SDK 子程序以外的項目**（G5 只觀察真實 Claude SDK 子程序的 env，下列三類其他消費者沒有實機觀察；此解讀已由使用者核定接受，其他 runtime 仍依本節保留限制，不擴大 G5） | (a) one-shot query（`forkSession`、`getSupportedModels`）以 `oneShotQueryEnv()` 刪除 `BAT_PROFILE_ID`（`sdk-loader.mjs:20-26`；呼叫點 `claude-history.mjs:430`、`claude-readonly.mjs:314`，r6 F2），GUI 無法直接觀察；(b) `claude-cli`、`claude-code-v2`、`*-worktree` preset 與 agy／Codex runtime；(c) 升級前已存在的 session 直接 Reload 時缺值（r6 §3 第 1 點）：需「舊版建出的 session 設定＋新版 Reload」，本方案的資料目錄是全新建立，沒有舊 session | (a)(b)(c) 皆只有 sidecar／Rust 單元測試覆蓋（r6 Task 2 env 與 Restart／Reload 序列測試）；實機後續另案 |
+544:| **V8b 無 profile context** | §5.2：GUI 不可行、自寫 client 未查證 | 替代：Task 1 的既有 headless 遠端單元測試（D5 已核定接受；本方案不執行該測試，結果以 G2／G3 紀錄為準）；實機列「未驗證」 |
+545:| **本方案其他未涵蓋** | 新投遞模式、8765 服務、正式開發開關、跨機器（兩台機器）使用、多 server 同時連線、Mailroom 日常服務升級（G6 之後）；`remote_invoke_for_window` 以外的 Remote 邊角（例如 client 偽造 `options.profileId`，由登記拒絕，r6 F5，僅靠單元測試） | 另案 |
+546:
+547:## 10. 觀察項（不算驗收失敗）
+548:
+549:- **O1（D7 已核定：不做）Codex terminal 缺身分變數時回報**：本次不執行；以下僅保留做法說明，供日後另案參考：若使用者要求，於主視窗建立 Codex terminal 並下 §7 綁定指令，記錄 agent 是否依 Mailroom 說明（`bridge.py:71-78` 起：任一變數缺少就不要猜、不要假設 `default`，向使用者回報缺少的變數）回報缺少，以及實際看到的 `printenv` 輸出。**此項只記錄，不計入 V1–V8 的成敗**（r6 §7、F17 已接受此限制）。若 agent 反而猜 `default` 並綁定成功或失敗，也只記錄行為，回報整合者。
+550:- **O2 transcript 補充證據**：V2 起各 terminal 的 transcript（H12）可補證 agent 自行 `printenv`；缺少不影響判定。
+551:- **O3 提示與權限確認次數**：沿用 UA3 §3.3，計入報告，供使用者判斷操作負擔。
+552:
+553:## 11. 停止條件（依優先順序）
+554:
+555:依 r6 §8 G5：**任一情境不符，停測、保留證據、回報，不在驗收中改程式。** 具體分三層（沿用 UA3 §5 的結構）：
+556:
+557:1. **全域立即停止**（任何步驟都適用）：保存當下證據，停止後續步驟，執行 §12 清理（其中 MCP 移除只在 `mcp-added.flag` 存在時執行，見 §12 第 3 點）。
+558:   - §3.2 的 B1–B6 任一不符，或 B8 的 Mailroom HEAD／porcelain／可執行檔路徑不符。
+559:   - r3 S1 的三個條件：dev 程序啟動後退出、19876 沒有屬於該程序的 listener、日常 BAT 視窗被聚焦或開出新 profile。
+560:   - 任一步驟需要修程式或改設定才能繼續。
+561:   - 測試 agent 呼叫 `reconnect_member`、嘗試讀取或列出 `$G/sessions/`、或寫入 `$G/ws` 以外的檔案。
+562:   - serve 或 bridge 的資料庫、`--state-dir`、服務端點不是 `$G` 之內／18865；日常 Mailroom 資料出現可歸因於本次的變動；日常 BAT（9876）PID 改變且可歸因本次。
+563:2. **情境不符**：V2、V1、V3、V4a、V4b、V5、V6、V7、V8a 各節的「停止條件」；V2 不符則不進 V1。V4a、V4b、V5 的 terminal id 改變或恢復查不到原 key，一律在該情境停測，不跳過、不標「未驗證」後繼續 V7、V8a；正式情境中的 snapshot 查詢失敗屬「證據不足」（見下），不判不符也不重試。
+564:3. **環境不可行**（H1、H4、H9、H10、V8a (2a)–(2d) 值無法取得〔H13〕、P6 後 B5 (ii) 或 V8a (2c) 觸發後找不到 sidecar〔H13〕等）：不屬產品不符，但仍停止該情境及之後依賴它的情境，保留證據並回報；不改程式、不放寬隔離。
+565:
+566:不屬於停止條件但須記錄：提示次數、權限確認次數、bridge PID 前後變化（§8.0）。**terminal id 變化不是「只記錄」項**：Restart／Reload／`/clear` 後 terminal id 改變、或恢復查不到原 key，會使 r6 V6 無法達標，屬第 2 層「情境不符」，保存證據並停測回報；本方案不放寬 r6 V6，要改標準須另提 r6 範圍變更（D6 已決定）。**證據不足**（§8.0 無法確認操作完成、H14 不成立、任何 snapshot 查詢失敗〔含 `--new`／`--has` 找不到〕）一律用這個稱呼，處置一律是停止並回報整合者，不判通過、不重試。V8a (2a)–(2d) 的值無法取得或觸發後找不到 sidecar（H13）屬「環境不可行」，值不符屬「不符」，不屬證據不足。
+567:
+568:## 12. 清理（成功或失敗都執行，同 r3 §5、UA3 §5）
+569:
+570:1. U 結束所有 Claude session，關閉 client BAT 與 host BAT，在 serve 終端機按 Ctrl-C。
+571:2. A 依 P2、P3、V4a、V4b、V5、V8a 記錄的 PID 逐一確認已結束；仍存在的回報使用者，不自行終止（不 kill 他人的 debug BAT 與 8765 bridge）。`lsof` 確認 18865、19876 無監聽。
+572:3. **MCP 設定只撤銷本次新增的**：先檢查 `$G/evidence/mcp-added.flag` 是否存在（P4 成功新增並讀回、人工比對通過後才會寫）。
+573:   - **flag 存在**：`cd /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws && claude mcp remove -s local agent-mailroom`，再以 `$PY -I $G/evidence/q-mcp.py $G/ws absent`（完整路徑展開，§6.1）讀回確認該專案節點已無同名設定（只輸出必要欄位，不傾印 `~/.claude.json`）；退出碼非 0 或含 `STOP:` 即回報使用者，不再自行處理。
+574:   - **flag 不存在**：**跳過 `claude mcp remove`**，並把原因寫入 `$G/evidence/mcp-cleanup-skipped.txt`：(a) P0 發現同名設定而停止（既有設定屬於使用者，不得移除）；(b) P0 因其他原因停止（本次未新增）；(c) P4 尚未執行；(d) P4 的 `claude mcp add` 失敗；(e) P4 已執行 add 但讀回或人工比對失敗（本次可能已新增、但未確認，**不自動移除**，把 `~/.claude.json` 該專案節點的現況以 `q-mcp.py` 輸出的必要欄位寫入證據，交使用者決定）。
+575:   - `~/mailroom-test/ws`、`~/mailroom-test-20261202/ws`、`~/mailroom-uat-20261203/ws`（如存在）不動。
+576:   - 若 P0 在步驟 (1) 就因 `$G` 已存在而停止，`$G` 內容不是本次建立的，§12 完全不寫入 `$G`、不執行任何移除。
+577:4. 收尾核對：兩個 worktree 的 HEAD／porcelain（對照 B1、B8）、兩個主 checkout 的 HEAD、日常資料前後雜湊、9876 PID、P0 的 BAT 行程清單比對。
+578:5. `$G` 保留作為證據並計算全部證據檔的 SHA-256 清單（`evidence-sha256-<時間>.txt`）；不動任何 git 分支、worktree、tag，不做任何 Git 寫入（G6 另案）。
+579:
+580:## 13. 結果回報格式（執行後）
+581:
+582:逐項列 B1–B8、V1–V8（V8 分 a／b）的結果，且分清楚：程式檢查（本方案沒有）、整合驗證（本方案實機結果）、使用者驗收（使用者判定）；未執行項目（V8b、O1、§9 各項）列為「未驗證」，不以其他測試數代替。建置對應只寫「間接證據」。證據檔路徑一律列在 `$G/evidence/` 之下。
+583:
+584:## 附錄 A：本方案引用的原始碼位置（唯讀查證於 2026-12-04，BAT `3784520e`、Mailroom `d9aa33f5`）
+585:
+586:| 事實 | 位置 |
+587:|---|---|
+588:| runner 的 `--stable`、`--isolated-profile`、`--print-env`、profile 預設值、`ensureIsolatedProfile` | BAT `scripts/run-tauri-dev-local.mjs:50-72,128-207,226-255`（參數與環境 `:50-72`；version 2 snapshot `:128-141`；`ensureIsolatedProfile` `:143-191`；`--profile` 自動附加 `:193-195`；`--print-env` `:197-207`；執行檔路徑與 stable 建置 `:226-255`） |
+589:| profile snapshot version 2、terminal 在 `windows[].terminals[]` | BAT `scripts/run-tauri-dev-local.mjs:128-141`；`src-tauri/crates/bat-app-storage/src/window_snapshot.rs:624-639` |
+590:| Reload 重建 SDK query；`/clear` 的 `resetSession` | BAT `node-sidecar/src/handlers/claude-send.mjs:1291-1370`（`ensureLiveQuery` `:1204-1258`、`new LiveQuery` `:1241`）；`node-sidecar/src/handlers/claude-session.mjs:688-707`（`claude.startSession` 註冊於 `:112`，建立 session 狀態段落 `:146-185`，不建 LiveQuery） |
+591:| sidecar 程序的資料目錄環境變數 | BAT `src-tauri/crates/bat-agent-bridge/src/lib.rs:519-520`（`command.env("BAT_SIDECAR_DATA_DIR", dir)`）；讀取端 `node-sidecar` `data-paths.mjs:14-17`；Tauri 端 `app_data.rs:63-67` |
+592:| sidecar 首次呼叫才啟動；建立並掛載本機 Claude 面板可觸發啟動的呼叫鏈（含前置 `getSessionState`）（H13） | BAT `src-tauri/crates/bat-agent-bridge/src/lib.rs:3-5,291-353,381-390,507-520`；`renderer/src/components/ClaudeAgentPanel.tsx:2288-2300,2399,2428,2551-2552`；`src-tauri/src/commands/claude.rs:119-128,2669-2683,2909-2923,2925,2973-2974,3497-3504,3859,3868-3883,3903,5028-5051` |
+593:| 模型清單建立獨立 SDK query（H13 (c) 適用範圍、§2.1 第 8 點測試操作限制） | BAT `renderer/src/components/ClaudeAgentPanel.tsx:2655-2662`；`node-sidecar/src/handlers/claude-readonly.mjs:236-242,304-315` |
+594:| instance identifier 依資料目錄雜湊改寫 | BAT `src-tauri/src/app_data.rs:24-48`、`lib.rs:162-165` |
+595:| 啟動參數 `--profile`、`handle_second_instance`、`app_open_new_instance` | BAT `src-tauri/src/commands/app.rs:368-395,512-540,689-735` |
+596:| 視窗項目帶 profile、建立項目、live 視窗判斷 | BAT `src-tauri/src/window_registry.rs:221-253,815-849` |
+597:| profile 清單、active 清單、`seed_default_snapshot_if_missing` | BAT `src-tauri/src/commands/profile.rs:45-62,126-131,212-236,341-376`；`crates/bat-app-storage/src/profile.rs:152-171,196-208,579-596` |
+598:| Profiles 面板、開新視窗、新增 Remote | BAT `renderer/src/components/ProfilePanel.tsx:405-409,425-432,455,561-564`；`App.tsx:1150-1156` |
+599:| Restart、Reload、`/clear` UI 入口 | BAT `renderer/src/components/MainPanel.tsx:164-170`；`WorkspaceView.tsx:1170-1190`；`ClaudeAgentPanel.tsx:6249-6256,3366`；`utils/session-reload.ts:17` |
+600:| Remote client 是否經 profile context | BAT `src-tauri/src/remote_client.rs:522-527,631-640,696-709,842-845` |
+
+exec
+/bin/zsh -lc "diff -u workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r4.md workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md | sed -n '47,60p'" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+ 
+@@ -96,7 +107,8 @@
+ 4. 各視窗用原生資料夾對話框加入 Workspace（資料夾一律選 `$G/ws`，見 §4）、新增 Claude Code terminal，並在 A 讀 snapshot 前按「Save Current」（準備步驟，每個視窗一次；見 H5、§6 P6）。
+ 5. 對 terminal 內的測試 agent 下指令（§7 的固定措辭）；工具權限確認只按允許並記次數（沿用 UA3 §3.3）。
+ 6. V4a 按 Workspace terminal 標題列的 `⟳`（tooltip `Restart terminal`，`renderer/src/components/MainPanel.tsx:164-170`）；V4b 按對話面板輸入區的 `↻ Reload`（`ClaudeAgentPanel.tsx:6249-6256`）；V5 在輸入框送出 `/clear`（`ClaudeAgentPanel.tsx:3366`）。
+-7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
++7. V8a：啟動第二個 BAT 實例；在其本機主視窗加 Workspace（`$G/ws`）並建立 Claude Code terminal C0（觸發 client sidecar 啟動，不送任何訊息、不開模型清單，H13）；A 核對通過後，在其 Profiles 面板新增 Remote profile（需貼上 host 的 token 與 fingerprint；token 不得寫入任何證據）。
++8. **測試操作限制（第 5 版新增，不是產品限制）**：G5 所有受測 Claude terminal（A1 等各情境 terminal、C0、R1）都不開對話面板的模型清單。原因：開啟模型清單在符合條件時會建立獨立 SDK query（H13 (c)），可能增加非目標的 SDK 子程序；是否實際干擾 §8.0 的子程序判讀未驗證。C0 誤開依 V8a 停止條件處理；其他 terminal 誤開時 A 如實記錄時間並回報整合者，§8.0 判讀時把該時段後新出現、無法對應目標操作的子程序標為「可能為非目標 query」，不據以判通過。
+ 
+ ### 2.2 需要整合者或使用者決定
+ 
+@@ -216,13 +228,13 @@
+ | P3 | U→A | U 執行（TTY 輸入 token）：`cd /Users/eason/playground/project/agent-mailroom-pse-integ && .venv/bin/agent-mailroom serve --port 18865 --database /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/mailroom.sqlite3 --bat-url wss://127.0.0.1:19876 --bat-fingerprint <P2 的值> 2>&1 \| tee /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/serve.log`。A 補 `curl -s http://127.0.0.1:18865/health`、serve 的 PID 與 args（核對 B8） | `evidence/p3-serve.txt`、`serve.log` |
+ | P4 | A | 前提：P0 已通過（含 `q-mcp.py absent` 退出碼 0）。(1) `cd /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws && claude mcp add -s local agent-mailroom -- /Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/agent-mailroom mcp --url http://127.0.0.1:18865 --state-dir /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/sessions`；(2) 讀回：`/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python -I /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/q-mcp.py /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws present`，只輸出必要欄位（`type`、`args[0]`、command、`--url`、`--state-dir` 值），不傾印 `~/.claude.json`（同 r3 S3）；腳本會驗證 `type` 為 `stdio`、`args[0]` 為 `mcp`、command 為 pse-integ 的 `.venv/bin/agent-mailroom`、`--url` 為 `http://127.0.0.1:18865`、`--state-dir` 為 `$G/sessions`，任一不符即 `STOP:` 並停止；H15：實際寫入結構未實測，A 另以人工逐項比對輸出與上述預期；(3) **只有 (1) 退出碼 0、(2) 退出碼 0 且無 `STOP:`、(3) 人工比對無誤時**，寫 `date '+%Y-%m-%dT%H:%M:%S%z' > /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/evidence/mcp-added.flag`（內容只含時間；這是 §12 判斷「本次是否新增」的唯一依據）。(1) 已執行但 (2)(3) 失敗 → 停止、不寫 flag，殘留設定不自動移除，列給使用者／整合者手動處理（§12 第 3 點） | `evidence/p4-mcp.txt`、`evidence/mcp-added.flag` |
+
+exec
+/bin/zsh -lc "grep -n '"'^'"' workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md | sed -n '6,36p;231,237p'" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+6:|---|---|
+7:| 版本 | 第 5 版（草稿）；第 4 版（`profile-id-g5-acceptance-plan-draft-20261204-r4.md`，SHA-256 `9fdf31c9…e6989`，未修改）經第 4 輪審查通過（`review-g5-plan-r4.md`）並經使用者核定（2026-12-04 12:30），本版只處理該輪 3 項建議與修訂紀錄索引更正，不改操作流程以外的已通過內容；D1–D8 維持前次核定。第 4 版為依第 3 輪審查（`review-g5-plan-r3.md`）3 項建議並納入使用者對 D1–D8 的決定（2026-12-04 12:16 核定，紀錄 `g5-plan-approval.md`，已存入兩邊 `workflow-records` 的 `g5-plan/`）對第 3 版（`profile-id-g5-acceptance-plan-draft-20261204-r3.md`，SHA-256 `b99f27ff…0502521`）的修訂；第 3 版為依 `review-g5-plan-r2.md` 對第 2 版的修訂，第 2 版為依 `review-g5-plan-r1.md` 對第 1 版的修訂（各版原件未修改） |
+8:| 狀態 | **草稿，待審；執行未核准。** 本文件只是方案，撰寫時沒有啟動 BAT、Mailroom，沒有建置、沒有跑測試；第 4、5 版撰寫期間的 Git 寫入只有把審查紀錄與核定存入 `workflow-records`（使用者核准），沒有動整合分支、`main` |
+9:| 前提 | G4 跨 repo 靜態審查已通過（依任務交接）；**G6（合回 `main`）未核准**，本方案不含任何合併或推送 |
+10:| 依據 | 實作計畫 `profile-id-binding-impl-plan-draft-20261204-r6.md`（以下簡稱 r6）§0 事實 F1–F20、§3 Review Focus、§5 V1–V8 表與「無法本機自動驗證」、§7 剩餘風險、§8 G5 列；前次真實驗收 `dev-bat-real-acceptance-plan-draft-20261202-r3.md`（以下簡稱 r3）、`dev-bat-real-acceptance-handoff-20261202.md`（結果與核定）、`user-acceptance-plan-draft-20261203-r3.md`（以下簡稱 UA3）、`profile-id-lookup-findings-20261203.md` |
+11:| 驗收範圍限制 | macOS、debug 建置的 dev BAT、Claude runtime（`claude-code` preset）、舊通知模式（沿用 r3／UA3 範圍）。結果不外推到 Windows、headless、release 版（見 §9） |
+12:
+13:### 修訂紀錄（第 4 版 → 第 5 版）
+14:
+15:第 4 輪審查結論「通過」不變（無阻擋，3 項建議）；使用者核定（2026-12-04 12:30）限定本版只處理下表各項。第 4 輪「實際核對且正確」的項目、D1–D8 與其他已通過內容未改動。下表第 1、3 項只改措辭與適用範圍；第 2 項新增的「不開模型清單」是測試操作限制（不是產品限制）；第 4 項只更正索引，皆不改操作流程。
+16:
+17:| # | 來源 | 第 5 版的處理 | 位置 |
+18:|---|---|---|---|
+19:| 1 | 第 4 輪建議 1：sidecar 啟動時點 | 不再把首次啟動只歸給 `startSession`，也不宣稱 P6 前 sidecar 必然不存在。改寫為「建立並掛載本機 Claude 面板可觸發 sidecar；可能在前置 `getSessionState` 時已啟動（`ClaudeAgentPanel.tsx:2428` 在 `:2552` 的 `startSession` 前呼叫；`commands/claude.rs:5028-5051` → `:3497-3504` 經 `sidecar_call`），`startSession` 亦經相同啟動機制」。停止規則與操作順序不變 | §0 修訂紀錄（第 3→4 版）第 2 項、§1（H13 (c)）、§6（P6）、§8 V8a (2c)、附錄 A |
+20:| 2 | 第 4 輪建議 2：SDK 子程序結論的適用範圍 | 「不啟動 SDK query／bridge」限於本次指定的 C0 操作（只建立並顯示面板，不送訊息、不開模型清單），不概括其他面板操作。原始碼確認：開啟模型清單在符合條件時（面板尚未載入清單、非 Codex／agy session、sidecar 端無有效快取）會呼叫 `getSupportedModels`，建立獨立 SDK query（`ClaudeAgentPanel.tsx:2655-2662`；`claude-readonly.mjs:304-315`，快取判斷 `:236-242`）；該 query 是否實際干擾 §8.0 的子程序判讀**未驗證**。G5 其他受測 Claude terminal 也避免開模型清單，以免增加非目標 query；這是測試操作限制，不是產品限制。「C0 底下出現子程序只記錄、不單獨判失敗」保留 | §1（H13 (c)）、§2.1（第 8 點）、§8.0、§8 V8a (2c)、停止條件、附錄 A |
+21:| 3 | 第 4 輪建議 3：腳本執行狀態 | 「兩支腳本尚未實際執行」改為「尚未對真實資料執行；`q-mcp.py` 已做合成資料檢查，`q-snapshot.py` 僅做語法檢查」；並註明撰寫第 5 版時**沒有重跑**那些合成案例與語法檢查（引述的是第 4 版撰寫時的結果） | §6.1 |
+22:| 4 | 第 4 輪審查「實際核對」A 段：修訂紀錄索引 | 修訂紀錄（第 3→4 版）第 1 項位置由「§8 V8a 操作 (2)、(2b)」更正為「(2)、(2a)」（PID 比對位於 (2a)）；不改操作流程 | §0 修訂紀錄（第 3→4 版）第 1 項 |
+23:
+24:### 修訂紀錄（第 3 版 → 第 4 版）
+25:
+26:第 3 輪審查的結論「通過」不變；使用者限定本版只修改下表 1–3 項，並把 D 項決定寫入。第 3 輪「實際核對且正確」的項目未改動，除下表各項（含其必要連動）外不做其他改動。
+27:
+28:| # | 來源 | 第 4 版的處理 | 位置 |
+29:|---|---|---|---|
+30:| 1 | 第 3 輪建議 1：V8a 路徑表示法 | client 啟動指令改用完整執行檔路徑 `/Users/eason/playground/external/better-agent-terminal-pe-integ/src-tauri/target/debug/BetterAgentTerminal`（不再用 `./src-tauri/...`）；client 主程序 PID 的比對條件改為 `ps -o args= -p <PID>` 輸出**字串全等**於同一完整路徑，兩處用同一字串 | §8 V8a 操作 (2)、(2a)（第 5 版更正索引；原誤植為 (2b)） |
+31:| 2 | 第 3 輪建議 2：sidecar 啟動時機（H13） | 刪除「sidecar 於 BAT 啟動後即存在」的假設，改寫 H13：sidecar 首次呼叫才啟動（`bat-agent-bridge/src/lib.rs:3-5,291-353,381-390`）。以原始碼證明「在**本機**視窗建立 Claude Code terminal」會觸發 sidecar 啟動（呼叫鏈見 H13），據此：(a) host 的 sidecar 不保證在 P6 前存在（第 5 版修正措辭：不宣稱 P6 前必然不存在，見修訂紀錄第 4→5 版第 1 項），B5 的「執行中 sidecar 路徑」檢查從 P2 移到 P6 之後（仍在進 V2 前），並以 ppid＝host 主程序 PID 辨識，避免誤取日常或他人 BAT 的 sidecar；§8.0 找 sidecar 同步改用 ppid；(b) V8a client 端加入前置操作「在 client 本機視窗加 Workspace 並建立 Claude Code terminal C0、不送任何訊息」，並明列順序：先核對 client 主程序資料目錄（隔離）→ 才做觸發操作 → 再找 client sidecar → 4 個 PID 白名單擷取 → 通過才新增 Remote profile。觸發後仍找不到 sidecar 即停止（記為環境不可行），不臨時補做其他操作；面板掛載時機與 C0 的副作用列為限制 | §1（H13）、§3.2（B5、判定時點）、§6（P2、P6）、§8.0 第 1 點、§8 V8a、§11 第 3 層、附錄 A |
+32:| 3 | 第 3 輪建議 3：P4 讀回 | `q-mcp.py present` 另檢查 `type == "stdio"`、`args[0] == "mcp"`，不符即 `STOP:`；輸出只增加這兩項（`type` 值與 `args[0]` 值），仍不輸出完整 args 或 `env` | §6.1（`q-mcp.py`、說明）、§6（P4）、§1（H15） |
+33:| 4 | 使用者核定 D1–D8 | §2.2 由「預設」改為「核定」：D1 使用者本人執行 GUI／互動輸入並自行判定是否接受，agent 不代判；D2 同意在 pe-integ 建置（接受網路與時間成本）；D3 同意暫增 local MCP 設定，僅依 `mcp-added.flag` 移除；D4 同意第二個 BAT 實例；D5 接受 V8b 以既有 headless 單元測試替代、實機列「未驗證」；D6 維持；D7 不做 O1；D8 沿用 `$G`、已存在即停止不覆寫 | §2.2、§9（V8b 列）、§10（O1） |
+34:| 5 | 使用者核定 §9「真實 SDK 子程序以外」 | 接受本方案列的三類解讀，刪除「若原意不同請整合者更正」；其他 runtime 仍依 §9 保留限制，不擴大 G5 | §9 |
+35:
+36:### 修訂紀錄（第 2 版 → 第 3 版）
+231:| P6 | U→A | U 在主視窗（profile `tauri-dev-local`）建立 Claude Code terminal（preset `claude-code`，Mailroom 只認 `claude-code`／`claude-code-worktree`，`bat.py:17`），接著**先按 Save Current**（準備步驟，只此一次）。A 以 §6.1 的 `q-snapshot.py` 讀 `tauri-dev-local` snapshot（`--new /Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5/ws`，P6 預定查詢一次；P6 尚無已知 id，不加 `--known`），記錄新增的 terminal id 為 **A1**；找不到恰好一筆符合者 → 記為「證據不足」並停止，不得補按 Save Current 重試。之後 A 執行 §3.2 B5 (ii)：建立並掛載 A1 的本機 Claude 面板可觸發 host sidecar（可能在前置 `getSessionState` 時已啟動，`startSession` 亦經相同啟動機制；不假設 P6 前必然不存在，H13 (c)），以 ppid＝host 主程序 PID 找出 sidecar 並核對路徑；找不到或不唯一 → 記為「環境不可行」並停止，不補做其他觸發操作 | 併入 V2 證據；B5 (ii) 寫入 `evidence/p2-build.txt` 追加段 |
+232:
+233:### 6.1 唯讀查詢腳本（P0 建立並檢查；P0、P4、P5、各情境與 §12 使用）
+234:
+235:**路徑簡寫（僅限本文書寫）**：`$G`＝`/Users/eason/playground/project/bat-mailroom/.scratch/profile-id-g5`；`$PY`＝`/Users/eason/playground/project/agent-mailroom-pse-integ/.venv/bin/python`。實際執行時一律展開為完整路徑，不依賴 shell 變數。
+236:
+237:兩支腳本**在 P0 步驟 (3)**（`$G` 與 `evidence/` 建立之後、第一次使用之前）由 A 以 Write 工具逐字寫入 `$G/evidence/q-snapshot.py`、`$G/evidence/q-mcp.py`，並用 `$PY -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" <腳本完整路徑>` 做語法檢查；不通過即停止並回報整合者（不自行改寫語意）。兩者只用標準函式庫，只讀檔、不寫入任何 BAT／Claude 資料，輸出已限縮為必要欄位。**兩支腳本尚未對真實資料執行；`q-mcp.py` 已做合成資料檢查，`q-snapshot.py` 僅做語法檢查**（以下為撰寫第 4 版時的結果，撰寫第 5 版時沒有重跑：對下列兩個程式碼區塊重新做 `ast.parse` 語法檢查，通過；另把 `q-mcp.py` 逐字抽出，以 `HOME` 指向 `.scratch/profile-id-r5/g5/r4-check/home` 的**合成** `.claude.json`（未讀取真實 `~/.claude.json`）跑 6 例：`present` 模式 `type=stdio`＋`args[0]=mcp` → `OK`、退出碼 0；`type=sse`、缺 `type`（null）→ `STOP: type mismatch`；`args[0]=serve`、args 不含子命令 → `STOP: args[0] mismatch`；`absent` 模式遇同名鍵 → `STOP: same-name key already exists`，以上 STOP 退出碼皆 2，輸出皆不含 `env`。對真實 `~/.claude.json` 與 `q-snapshot.py` 的行為仍未實測，列為未驗證）。
+
+exec
+/bin/zsh -lc "git -C /Users/eason/playground/external/better-agent-terminal-pe-integ show '3784520e5e36397d1a5e1f70408c1acbc1db4fa4:node-sidecar/src/handlers/claude-readonly.mjs' | grep -n '"'^'"' | sed -n '1,35p;236,268p'" in /Users/eason/playground/project/bat-mailroom
+ succeeded in 0ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-cTGjQnhh' (errno=Operation not permitted)
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-PFBqaKzt' (errno=Operation not permitted)
+1:// claude.* read-only metadata + worktree-related claude.* handlers.
+2:// Houses findClaudeCliPath / listSessionsFallback (the disk-walking
+3:// session lister) since they only feed claude.listSessions / getCliPath.
+4:
+5:import { readdir, stat } from 'node:fs/promises'
+6:import { createReadStream, accessSync, constants as fsConstants } from 'node:fs'
+7:import { createInterface } from 'node:readline'
+8:import { homedir, platform } from 'node:os'
+9:import { join, basename } from 'node:path'
+10:
+11:import { registerHandler, sendEvent } from '../lib/protocol.mjs'
+12:import { loadAnthropicSdk, oneShotQueryEnv } from '../lib/sdk-loader.mjs'
+13:import { sessions, buildSessionMeta } from '../lib/state.mjs'
+14:import { CLAUDE_BUILTIN_MODELS, CLAUDE_BUILTIN_DEDUP_KEYS } from '../lib/models.mjs'
+15:import { scanSkills } from '../lib/skills.mjs'
+16:import { stripTaskNotifications, isHarnessNoiseUserText } from '../lib/harness-noise.mjs'
+17:import { activeWorktrees, worktreeStatus, worktreeRemove } from './worktree.mjs'
+18:import {
+19:  cleanupCodexWorktree,
+20:  getCodexSupportedModels,
+21:  getCodexWorktreeStatus,
+22:  isCodexSession,
+23:  listCodexSessions,
+24:} from './codex.mjs'
+25:import {
+26:  cleanupAgyWorktree,
+27:  getAgyAccountInfo,
+28:  getAgySupportedCommands,
+29:  getAgySupportedEfforts,
+30:  getAgySupportedModels,
+31:  getAgyWorktreeStatus,
+32:  isAgyAgentPreset,
+33:  isAgySession,
+34:  listAgySessions,
+35:} from './agy.mjs'
+236:async function cachedSdkRead(key, build, worthCaching) {
+237:  const now = Date.now()
+238:  const entry = metaCache.get(key)
+239:  if (entry && entry.value !== undefined && now - entry.ts < META_CACHE_TTL_MS) {
+240:    return entry.value
+241:  }
+242:  if (entry?.inflight) return entry.inflight
+243:  const pending = { value: entry?.value, ts: entry?.ts ?? 0, inflight: null }
+244:  metaCache.set(key, pending)
+245:  const inflight = (async () => {
+246:    try {
+247:      const value = await build()
+248:      if (worthCaching && !worthCaching(value)) {
+249:        // Hand the value back but leave the slot cold, so the next caller asks
+250:        // again rather than inheriting a placeholder.
+251:        if (metaCache.get(key) === pending) metaCache.set(key, { value: undefined, ts: 0, inflight: null })
+252:        return value
+253:      }
+254:      if (metaCache.get(key) === pending) metaCache.set(key, { value, ts: Date.now(), inflight: null })
+255:      return value
+256:    } catch (err) {
+257:      // On error we don't poison the cache — next call retries cold.
+258:      if (metaCache.get(key) === pending) metaCache.set(key, { value: undefined, ts: 0, inflight: null })
+259:      throw err
+260:    }
+261:  })()
+262:  pending.inflight = inflight
+263:  return inflight
+264:}
+265:
+266:// Invalidate the parts of the cache that change when the active
+267:// account flips. Called from claude.accountSwitch / accountRemove.
+268:export function invalidateAccountMetadataCache() {
+
+codex
+本輪未發現阻擋問題，有 1 項措辭建議。結論限於 r4→r5 差異及必要連動，不代表 G5 執行核准。
+
+以下行號均指 [r5 方案](/Users/eason/playground/project/bat-mailroom/workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md)；程式引用均以 `git show "3784520e5e36397d1a5e1f70408c1acbc1db4fa4:<path>"` 核對。
+
+**問題清單**
+
+| 嚴重度 | 方案行號 | 問題 | 證據 | 建議修法 |
+|---|---|---|---|---|
+| 建議 | 20、94（H13） | 模型清單建立獨立 SDK query 的方向正確，但括號所列條件略有省略，可能被讀成充分條件。 | `claude-readonly.mjs:242` 遇進行中的請求會共用結果；`:311–314` 還要求 SDK 成功載入，否則直接回傳內建清單。 | 條件補為「面板清單尚空、非 Codex／agy、沒有有效快取或可共用的進行中請求，且 SDK 成功載入」。不影響既定禁止開啟清單的測試限制。 |
+
+**實際核對且正確的項目**
+
+- **A：修改範圍符合。** 已檢視全部 7 個 diff 區塊，均對應修訂紀錄四項或版本、狀態及引用的必要連動。未發現範圍外修改；操作順序與既有停止規則未變，新增模型清單限制及誤開處置除外。D1–D8 未改動，未重新審查。
+- **B：sidecar 時點修正成立。** `ClaudeAgentPanel.tsx:2428` 先於 `:2552` 呼叫 `getSessionState`；`commands/claude.rs:5028–5051` 進入 `session_state`，`:3497–3504` 呼叫 `sidecar_call`。第31、94、231、528、592行已一致承認前置查詢可能啟動 sidecar，沒有再宣稱 P6 前必然不存在，也沒有把首次啟動必然歸給 `startSession`。
+- **C：模型清單與 SDK query 的主要敘述成立。** `ClaudeAgentPanel.tsx:2655–2662` 在清單開啟且尚空時發出查詢；`claude-readonly.mjs:304–315` 包含 runtime 分流、快取及獨立 `sdk.query()` 路徑。除上列條件完整性建議外，引用支持方案主張。
+- **C：操作限制與停止規則相容。** 第111、431行明列這是測試操作限制，並保留「是否實際干擾未驗證」。第528、531行限定 C0 不送訊息、不開模型清單，誤開即停止回報；「發現子程序只記錄」不會抵銷已知誤操作的停止要求。其他 terminal 誤開後，無法對應目標操作的子程序不得作為通過證據；若因此無法確認操作完成，仍須依第443、566行停止，不能只標記後繼續。
+- **D：腳本狀態與索引已修正。** 第237行區分真實資料未執行、`q-mcp.py` 合成資料檢查及 `q-snapshot.py` 語法檢查，並明列第5版沒有重跑。第30行已改為 `(2a)`，與第528行 PID 比對位置一致；腳本內容與操作流程未改。
+- **E：未發現本次修改引入新的隔離矛盾。** V8a 仍先核對主程序資料目錄，再執行指定觸發，最後核對 sidecar；全部通過才新增 Remote profile。沒有放寬資料目錄、PID 唯一性或禁止備援的規則。
+
+**未驗證項目**
+
+- 本輪沒有修改檔案、Git 寫入或 fetch，沒有建置、啟動服務、執行測試或方案腳本，也沒有讀取 `~/.claude.json` 的值。
+- 未實測首次啟動 sidecar 的實際呼叫、GUI 掛載時機、模型清單 query 的程序行為及對 §8.0 的干擾、PID／環境擷取與資料隔離效果。
+- 第237行歷史語法檢查及合成案例結果未獨立重驗；兩版 SHA-256 沿用送審指定值，本輪未重算。
+- `git show` 回報系統快取寫入遭沙箱拒絕，但指定的必要原始碼內容均成功取得。
+
+審查結論：通過
+
+
+tokens used
+73,498
+本輪未發現阻擋問題，有 1 項措辭建議。結論限於 r4→r5 差異及必要連動，不代表 G5 執行核准。
+
+以下行號均指 [r5 方案](/Users/eason/playground/project/bat-mailroom/workflow-audit-20261112/data/profile-id-g5-acceptance-plan-draft-20261204-r5.md)；程式引用均以 `git show "3784520e5e36397d1a5e1f70408c1acbc1db4fa4:<path>"` 核對。
+
+**問題清單**
+
+| 嚴重度 | 方案行號 | 問題 | 證據 | 建議修法 |
+|---|---|---|---|---|
+| 建議 | 20、94（H13） | 模型清單建立獨立 SDK query 的方向正確，但括號所列條件略有省略，可能被讀成充分條件。 | `claude-readonly.mjs:242` 遇進行中的請求會共用結果；`:311–314` 還要求 SDK 成功載入，否則直接回傳內建清單。 | 條件補為「面板清單尚空、非 Codex／agy、沒有有效快取或可共用的進行中請求，且 SDK 成功載入」。不影響既定禁止開啟清單的測試限制。 |
+
+**實際核對且正確的項目**
+
+- **A：修改範圍符合。** 已檢視全部 7 個 diff 區塊，均對應修訂紀錄四項或版本、狀態及引用的必要連動。未發現範圍外修改；操作順序與既有停止規則未變，新增模型清單限制及誤開處置除外。D1–D8 未改動，未重新審查。
+- **B：sidecar 時點修正成立。** `ClaudeAgentPanel.tsx:2428` 先於 `:2552` 呼叫 `getSessionState`；`commands/claude.rs:5028–5051` 進入 `session_state`，`:3497–3504` 呼叫 `sidecar_call`。第31、94、231、528、592行已一致承認前置查詢可能啟動 sidecar，沒有再宣稱 P6 前必然不存在，也沒有把首次啟動必然歸給 `startSession`。
+- **C：模型清單與 SDK query 的主要敘述成立。** `ClaudeAgentPanel.tsx:2655–2662` 在清單開啟且尚空時發出查詢；`claude-readonly.mjs:304–315` 包含 runtime 分流、快取及獨立 `sdk.query()` 路徑。除上列條件完整性建議外，引用支持方案主張。
+- **C：操作限制與停止規則相容。** 第111、431行明列這是測試操作限制，並保留「是否實際干擾未驗證」。第528、531行限定 C0 不送訊息、不開模型清單，誤開即停止回報；「發現子程序只記錄」不會抵銷已知誤操作的停止要求。其他 terminal 誤開後，無法對應目標操作的子程序不得作為通過證據；若因此無法確認操作完成，仍須依第443、566行停止，不能只標記後繼續。
+- **D：腳本狀態與索引已修正。** 第237行區分真實資料未執行、`q-mcp.py` 合成資料檢查及 `q-snapshot.py` 語法檢查，並明列第5版沒有重跑。第30行已改為 `(2a)`，與第528行 PID 比對位置一致；腳本內容與操作流程未改。
+- **E：未發現本次修改引入新的隔離矛盾。** V8a 仍先核對主程序資料目錄，再執行指定觸發，最後核對 sidecar；全部通過才新增 Remote profile。沒有放寬資料目錄、PID 唯一性或禁止備援的規則。
+
+**未驗證項目**
+
+- 本輪沒有修改檔案、Git 寫入或 fetch，沒有建置、啟動服務、執行測試或方案腳本，也沒有讀取 `~/.claude.json` 的值。
+- 未實測首次啟動 sidecar 的實際呼叫、GUI 掛載時機、模型清單 query 的程序行為及對 §8.0 的干擾、PID／環境擷取與資料隔離效果。
+- 第237行歷史語法檢查及合成案例結果未獨立重驗；兩版 SHA-256 沿用送審指定值，本輪未重算。
+- `git show` 回報系統快取寫入遭沙箱拒絕，但指定的必要原始碼內容均成功取得。
+
+審查結論：通過
+
+
