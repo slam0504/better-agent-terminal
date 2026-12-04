@@ -1,11 +1,14 @@
 // Tests that every Claude SDK query carries this terminal's ID as
-// BAT_AGENT_SESSION_ID in options.env.
+// BAT_AGENT_SESSION_ID, and its owning BAT profile as BAT_PROFILE_ID, in
+// options.env.
 //
 // The SDK forwards options.env to the spawned Claude Code CLI, so this is how
 // the CLI's hooks (e.g. SessionStart) and MCP servers learn which BAT terminal
 // they belong to. `/clear` resets the SDK session but keeps the terminal, so
 // the value must be the terminal ID, never the SDK session ID, and it must win
 // over any stale value inherited from the sidecar's own environment.
+// BAT_PROFILE_ID comes from options.profileId (set by the Rust host from the
+// session owner) and is deleted, not inherited, when there is no such value.
 //
 // Run with: pnpm exec node node-sidecar/tests/claude-agent-session-env.test.mjs
 
@@ -52,9 +55,9 @@ function capturingSdk() {
   return sdk
 }
 
-function seedSession(sessionId, cwd, { autoCompactWindow = null } = {}) {
+function seedSession(sessionId, cwd, { autoCompactWindow = null, options = {} } = {}) {
   const s = ensureSession(sessionId)
-  s.options = { cwd }
+  s.options = { cwd, ...options }
   s.active = true
   s.autoCompactWindow = autoCompactWindow
   return s
@@ -189,6 +192,58 @@ try {
     } finally {
       cleanup(sessionId)
       __setSdkOverrideForTests(undefined)
+    }
+  })
+  await check('startSession options.profileId is exposed as BAT_PROFILE_ID next to the terminal ID', async () => {
+    const sdk = capturingSdk()
+    __setSdkOverrideForTests(sdk)
+    const sessionId = 'agent-env-profile'
+    try {
+      await withEnv({ BAT_AGENT_SESSION_ID: undefined, BAT_PROFILE_ID: undefined }, async () => {
+        const { options } = await sendOnce(sdk, sessionId, cwd, { options: { profileId: 'tauri-dev-local' } })
+        assert.equal(options.env.BAT_PROFILE_ID, 'tauri-dev-local')
+        assert.equal(options.env.BAT_AGENT_SESSION_ID, sessionId)
+      })
+    } finally {
+      cleanup(sessionId)
+      __setSdkOverrideForTests(undefined)
+    }
+  })
+
+  await check('stale inherited BAT_PROFILE_ID is overridden', async () => {
+    const sdk = capturingSdk()
+    __setSdkOverrideForTests(sdk)
+    const sessionId = 'agent-env-profile-stale'
+    try {
+      await withEnv({ BAT_PROFILE_ID: 'stale' }, async () => {
+        const { options } = await sendOnce(sdk, sessionId, cwd, { options: { profileId: 'p1' } })
+        assert.equal(options.env.BAT_PROFILE_ID, 'p1')
+      })
+    } finally {
+      cleanup(sessionId)
+      __setSdkOverrideForTests(undefined)
+    }
+  })
+
+  await check('missing profileId deletes inherited BAT_PROFILE_ID', async () => {
+    const shapes = [
+      ['absent', {}],
+      ['empty string', { profileId: '' }],
+      ['non-string', { profileId: 42 }],
+    ]
+    for (const [label, sessionOptions] of shapes) {
+      const sdk = capturingSdk()
+      __setSdkOverrideForTests(sdk)
+      const sessionId = `agent-env-profile-missing-${label.replace(/\W/g, '-')}`
+      try {
+        await withEnv({ BAT_PROFILE_ID: 'stale' }, async () => {
+          const { options } = await sendOnce(sdk, sessionId, cwd, { options: sessionOptions })
+          assert.equal('BAT_PROFILE_ID' in options.env, false, `${label}: BAT_PROFILE_ID must be absent, got ${JSON.stringify(options.env.BAT_PROFILE_ID)}`)
+        })
+      } finally {
+        cleanup(sessionId)
+        __setSdkOverrideForTests(undefined)
+      }
     }
   })
 } finally {
