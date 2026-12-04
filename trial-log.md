@@ -47,3 +47,12 @@
 - 草案小節：4.8。
 - 發生什麼事：p2、p3 因 4.6 延後，沒有同 Phase 的 `Validated-SHA` commit，草案原條件會擋下。使用者核定流程例外：p2、p3 改為核對 `agents-scan-test/shared-verification-48.md`（共同驗證 192db23→8eac514、b7a29a3→8003132、祖先關係、對照紀錄已推送）。p1 照原條件。其餘條件全部保留。
 - 建議：草案可補「延後驗證時一個驗證紀錄涵蓋多個階段」的 4.8 核對寫法；是否修訂由人決定。
+
+## 2026-12-04 bat-profile-env G2（p1、p2）
+- 整合者／4.3：依 r6 §6 使用 `../better-agent-terminal-pe-integ`、`-pe-p1`、`-pe-p2`。p1、p2 平行派工。
+- 環境準備（8.1）：p1 `pnpm install` 6.4 秒、sidecar 安裝＋建置約 2 秒；冷 target Step 0：check 9 秒、desktop test 57 秒、headless test 37 秒。p2 `pnpm install --frozen-lockfile` 約 6 秒。
+- 階段執行者／4.3：新 worktree 沒有 `node-sidecar/dist/server.mjs`（gitignored），首次 `check:tauri-rust` 編譯失敗；補 `(cd node-sidecar && pnpm install --frozen-lockfile)` 與 `pnpm run build:tauri-sidecar` 後通過。r6 Step 0 與草案 4.3 未列此準備步驟，建議補上。
+- 審查者／4.4：p1 r1 需修正——反向確認腳本以子字串篩選 channel，M9 傳 `resume` 同時移除 resume-session 與 client-resume，交接卻宣告符合。新 subagent 改完整名稱精確比對重做 M9（符合預期），確認 M8、M10 不受影響；r2 通過（受審 SHA dfb6ecd 未變）。建議：變異腳本應以完整識別字比對，並核對實際替換數量。
+- 階段執行者／4.4：p1 遠端 headless fixture 因 `lock_owners` 為 private，改以真實登記建立 owner（window 為 None，r6 寫 Some("main")），只覆蓋「既有 owner 且已登記」分支；r1 審查判定仍符合 Task 1 C 意圖，其餘分支列限制。
+- 階段執行者／4.4：p2 把 forkSession／getSupportedModels 改為新增獨立案例（r6 寫「延伸既有」），新增 11 案而非預想數；r1 審查判定符合意圖。
+- 審查者／4.4：唯讀沙箱下 cargo 拿不到 `target/debug/.cargo-build-lock`、sidecar 測試無法建暫存目錄，皆未重跑；採交接 log。skill 所指 `trial-templates.md` 實際位於 `/Users/eason/playground/workflow/git-branch-workflow/`。
