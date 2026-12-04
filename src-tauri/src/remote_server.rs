@@ -2117,27 +2117,58 @@ fn finish_remote_agy_worktree_cleanup(
     sidecar_result
 }
 
-fn register_remote_agent_session(ctx: &HostContext, channel: &str, params: &Value) -> Result<(), String> {
+fn register_remote_agent_session(
+    ctx: &HostContext,
+    channel: &str,
+    params: &Value,
+) -> Result<Option<String>, String> {
     if !matches!(
         channel,
         "claude:start-session" | "claude:resume-session" | "claude:client-resume"
     ) {
-        return Ok(());
+        return Ok(None);
     }
     let session_id = string_param(params, "sessionId", channel)?;
     let options = params.get("options").cloned().unwrap_or(Value::Null);
-    if let Err(err) = notification_cmd::register_remote_agent_session_from_options(
+    match notification_cmd::register_remote_agent_session_from_options(
         ctx,
         &session_id,
         Some(&options),
     ) {
-        remote_debug_log(
-            ctx,
-            format!("{channel}: register agent session failed: {err}"),
-        );
-        return Err(err);
+        Ok(profile) => Ok(profile),
+        Err(err) => {
+            remote_debug_log(
+                ctx,
+                format!("{channel}: register agent session failed: {err}"),
+            );
+            Err(err)
+        }
     }
-    Ok(())
+}
+
+/// Session channels only: the registered owner profile becomes `options.profileId`
+/// (set/overwrite, or removed when there is none). Other channels pass through.
+pub(crate) fn apply_owner_profile_to_params(channel: &str, mut params: Value, profile: Option<&str>) -> Value {
+    if !matches!(
+        channel,
+        "claude:start-session" | "claude:resume-session" | "claude:client-resume"
+    ) {
+        return params;
+    }
+    let options = params.get_mut("options").map(Value::take);
+    if let Some(options) = notification_cmd::inject_owner_profile(options, profile) {
+        params["options"] = options;
+    } else if let Some(map) = params.as_object_mut() {
+        map.remove("options");
+    }
+    params
+}
+
+/// Registers the session owner and returns params whose `options.profileId` is
+/// the registration result. Non-session channels are returned unchanged.
+fn prepare_remote_session_params(ctx: &HostContext, channel: &str, params: Value) -> Result<Value, String> {
+    let profile = register_remote_agent_session(ctx, channel, &params)?;
+    Ok(apply_owner_profile_to_params(channel, params, profile.as_deref()))
 }
 
 fn remote_debug_log(app: &HostContext, message: impl AsRef<str>) {
@@ -2458,7 +2489,7 @@ fn invoke_sidecar_for_remote(
         None
     };
     prepare_remote_worktree_options(ctx, channel, &mut params)?;
-    register_remote_agent_session(ctx, channel, &params)?;
+    params = prepare_remote_session_params(ctx, channel, params)?;
     crate::rate_limit_resume::cancel_for_command(ctx, channel, &params);
     if let Some(result) = invoke_rust_for_remote(ctx, channel, &params) {
         return result;
@@ -4870,5 +4901,299 @@ mod tests {
         assert_eq!(session_after.cwd, orig_cwd);
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    // ---- owner profile injection (bat-profile-env p1) ----
+
+    #[test]
+    fn remote_owner_profile_apply_only_session_channels() {
+        for (channel, params) in [
+            (
+                "claude:start-session",
+                json!({ "sessionId": "s1", "options": { "cwd": "/w", "agentPreset": "claude-code" } }),
+            ),
+            (
+                "claude:resume-session",
+                json!({ "sessionId": "s1", "sdkSessionId": "sdk1", "options": { "cwd": "/w", "model": "m" } }),
+            ),
+            (
+                "claude:client-resume",
+                json!({ "sessionId": "s1", "sdkSessionId": "sdk1", "options": { "cwd": "/w", "historyBefore": 3 } }),
+            ),
+        ] {
+            let applied = apply_owner_profile_to_params(channel, params.clone(), Some("p1"));
+            let mut expected = params.clone();
+            expected["options"]["profileId"] = json!("p1");
+            assert_eq!(applied, expected, "{channel}: only options.profileId may change");
+        }
+        let other = json!({ "sessionId": "s1", "text": "hi", "options": { "profileId": "x", "cwd": "/w" } });
+        assert_eq!(
+            apply_owner_profile_to_params("claude:send-message", other.clone(), Some("p1")),
+            other
+        );
+        assert_eq!(
+            apply_owner_profile_to_params("claude:stop-session", other.clone(), Some("p1")),
+            other
+        );
+    }
+
+    #[cfg(not(feature = "desktop"))]
+    fn owner_profile_headless_ctx(tag: &str, session_id: &str) -> (HostContext, std::path::PathBuf) {
+        use crate::host_context::HeadlessHost;
+        let root = std::env::temp_dir().join(format!(
+            "bat-owner-profile-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let profiles = root.join("profiles");
+        fs::create_dir_all(&profiles).unwrap();
+        let default_profile = crate::commands::profile::default_entry();
+        let mut p1 = crate::commands::profile::default_entry();
+        p1.id = "p1".into();
+        fs::write(
+            profiles.join("index.json"),
+            json!({ "profiles": [default_profile, p1], "activeProfileIds": ["default"] }).to_string(),
+        )
+        .unwrap();
+        let mut host = HeadlessHost::new(Some(root.clone()), Arc::new(|_, _| {}));
+        host.manage(notification_cmd::AgentNotificationState::default());
+        let ctx = HostContext::from_headless(Arc::new(host));
+        // lock_owners() is private to notification.rs; seed the owner through the real
+        // registration path so the session belongs to p1 (not the active default).
+        notification_cmd::register_remote_agent_session_from_options(
+            &ctx,
+            session_id,
+            Some(&json!({ "profileId": "p1", "cwd": "/w" })),
+        )
+        .unwrap();
+        (ctx, root)
+    }
+
+    #[cfg(not(feature = "desktop"))]
+    fn assert_remote_prepare_uses_owner(channel: &str, params: Value) {
+        let (ctx, root) = owner_profile_headless_ctx("remote", "owned-session");
+        let prepared = prepare_remote_session_params(&ctx, channel, params.clone()).unwrap();
+        assert_eq!(prepared["options"]["profileId"], json!("p1"));
+        let mut expected = params;
+        expected["options"]["profileId"] = json!("p1");
+        assert_eq!(prepared, expected, "{channel}: only options.profileId may be added");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn headless_owner_profile_remote_start_session_uses_owner() {
+        assert_remote_prepare_uses_owner(
+            "claude:start-session",
+            json!({ "sessionId": "owned-session", "options": { "cwd": "/w", "agentPreset": "claude-code", "model": "m" } }),
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn headless_owner_profile_remote_resume_session_uses_owner() {
+        assert_remote_prepare_uses_owner(
+            "claude:resume-session",
+            json!({ "sessionId": "owned-session", "sdkSessionId": "sdk1", "options": { "cwd": "/w", "model": "m" } }),
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn headless_owner_profile_remote_client_resume_uses_owner() {
+        assert_remote_prepare_uses_owner(
+            "claude:client-resume",
+            json!({ "sessionId": "owned-session", "sdkSessionId": "sdk1", "options": { "cwd": "/w", "historyBefore": 2 } }),
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn headless_owner_profile_remote_rejects_other_profile_before_dispatch() {
+        let (ctx, root) = owner_profile_headless_ctx("reject", "owned-session");
+        let err = prepare_remote_session_params(
+            &ctx,
+            "claude:start-session",
+            json!({ "sessionId": "owned-session", "options": { "cwd": "/w", "profileId": "default" } }),
+        )
+        .expect_err("a profile that does not own the session must be rejected");
+        assert!(err.contains("session belongs to another profile"), "{err}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Index of the delimiter closing the one at `open_idx`; skips string literals,
+    /// line comments and `'{'`-style char literals so code text can be matched by shape.
+    fn matching_delimiter(text: &str, open_idx: usize) -> usize {
+        let bytes = text.as_bytes();
+        let (open, close) = match bytes[open_idx] {
+            b'{' => (b'{', b'}'),
+            b'(' => (b'(', b')'),
+            other => panic!("unsupported delimiter {}", other as char),
+        };
+        let mut depth = 0usize;
+        let mut i = open_idx;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c == b'"' {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            } else if c == b'/' && bytes.get(i + 1) == Some(&b'/') {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            } else if c == b'\'' && bytes.get(i + 2) == Some(&b'\'') {
+                i += 2;
+            } else if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            i += 1;
+        }
+        panic!("unbalanced delimiter in scanned source");
+    }
+
+    /// Body (between the braces) of `fn <name>(` in `text`; `None` when the fn is absent.
+    fn fn_body_range(text: &str, name: &str) -> Option<(usize, usize)> {
+        let start = text.find(&format!("fn {name}("))?;
+        let sig_end = matching_delimiter(text, start + format!("fn {name}").len());
+        let open = sig_end + text[sig_end..].find('{')?;
+        let close = matching_delimiter(text, open);
+        Some((open + 1, close))
+    }
+
+    /// Production source of this file: test-attributed items are removed, nothing else is.
+    fn strip_test_items(src: &str) -> String {
+        let mut out = String::new();
+        let mut lines = src.lines();
+        while let Some(line) = lines.next() {
+            let attr = line.trim_start();
+            if !(attr.starts_with("#[cfg(test)]") || attr.starts_with("#[cfg(all(test")) {
+                out.push_str(line);
+                out.push('\n');
+                continue;
+            }
+            // Skip the attributed item: up to the first column-0 `}`, or just its
+            // own line when the item ends with `;` on its first line (e.g. `use`).
+            let mut first_item_line = true;
+            for item_line in lines.by_ref() {
+                if item_line.trim_start().starts_with("#[") {
+                    continue;
+                }
+                if first_item_line && item_line.trim_end().ends_with(';') {
+                    break;
+                }
+                first_item_line = false;
+                if item_line == "}" {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    fn squash_ws(text: &str) -> String {
+        text.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    fn is_word_char(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+
+    /// Byte offsets of `needle` that are calls (not preceded by `fn `).
+    fn call_offsets(text: &str, needle: &str) -> Vec<usize> {
+        text.match_indices(needle)
+            .map(|(at, _)| at)
+            .filter(|&at| !text[..at].ends_with("fn "))
+            .filter(|&at| !text[..at].chars().next_back().is_some_and(is_word_char))
+            .collect()
+    }
+
+    #[test]
+    fn remote_owner_profile_single_entry_for_session_channels() {
+        let src = strip_test_items(include_str!("remote_server.rs"));
+        // (0a) the scan must still see the production entry points.
+        assert!(
+            src.contains("fn invoke_with_profile_context(") && src.contains("fn invoke_sidecar_for_remote("),
+            "scan range wrong: production entry points are missing"
+        );
+        let (body_start, body_end) =
+            fn_body_range(&src, "invoke_sidecar_for_remote").expect("invoke_sidecar_for_remote body");
+        let body = &src[body_start..body_end];
+        assert!(
+            !body.trim().is_empty() && body.contains("claude.authLoginRelease"),
+            "scan range wrong: invoke_sidecar_for_remote body is empty or truncated"
+        );
+
+        // (1) order: worktree prep, then registration+injection, then everything that dispatches.
+        let wt = "prepare_remote_worktree_options(ctx, channel, &mut params)?;";
+        let prep = "params = prepare_remote_session_params(ctx, channel, params)?;";
+        let wt_at = body.find(wt).expect("worktree preparation call");
+        let prep_at = body.find(prep).expect("(1) params = prepare_remote_session_params(ctx, channel, params)? not found");
+        assert!(wt_at < prep_at, "(1) worktree preparation must come before registration");
+        let prep_end = prep_at + prep.len();
+        for later in ["cancel_for_command(", "invoke_rust_for_remote(", "call_with_emit("] {
+            let at = body.find(later).unwrap_or_else(|| panic!("{later} not found"));
+            assert!(prep_end <= at, "(1) {later} must come after prepare_remote_session_params");
+            let between = &body[prep_end..at];
+            assert!(!between.contains("let params") && !between.contains("let mut params"), "(1) params rebound before {later}");
+            assert!(!between.contains("&mut params"), "(1) params mutated before {later}");
+            assert!(
+                between
+                    .match_indices("params =")
+                    .all(|(i, _)| between[..i].chars().next_back().is_some_and(is_word_char)),
+                "(1) params reassigned before {later}"
+            );
+        }
+
+        // (2) the values actually handed out.
+        let rust_at = body.find("invoke_rust_for_remote(").unwrap();
+        let rust_open = rust_at + "invoke_rust_for_remote".len();
+        let rust_call = &body[rust_at..=matching_delimiter(body, rust_open)];
+        assert_eq!(squash_ws(rust_call), "invoke_rust_for_remote(ctx,channel,&params)", "(2) invoke_rust_for_remote args");
+        let emit_at = body.find("call_with_emit(").unwrap();
+        let emit_open = emit_at + "call_with_emit".len();
+        let emit_args = &body[emit_open..=matching_delimiter(body, emit_open)];
+        assert_eq!(squash_ws(emit_args), "(&cfg,Some(sink),&method,params.clone(),timeout)", "(2) call_with_emit args");
+
+        // (3) single entry.
+        let in_range = |at: usize, range: (usize, usize)| at >= range.0 && at < range.1;
+        let sidecar_range = (body_start, body_end);
+        for needle in ["prepare_remote_session_params(", "invoke_rust_for_remote("] {
+            let calls = call_offsets(&src, needle);
+            assert!(!calls.is_empty(), "(3) no call of {needle} found");
+            assert!(
+                calls.iter().all(|&at| in_range(at, sidecar_range)),
+                "(3) {needle} called outside invoke_sidecar_for_remote"
+            );
+        }
+        let prepare_range = fn_body_range(&src, "prepare_remote_session_params").expect("prepare_remote_session_params body");
+        let register_calls = call_offsets(&src, "register_remote_agent_session(");
+        assert!(!register_calls.is_empty(), "(3) no call of register_remote_agent_session( found");
+        assert!(
+            register_calls.iter().all(|&at| in_range(at, prepare_range)),
+            "(3) register_remote_agent_session called outside prepare_remote_session_params"
+        );
+        let profile_ctx_range = fn_body_range(&src, "invoke_with_profile_context").expect("invoke_with_profile_context body");
+        let sidecar_calls = call_offsets(&src, "invoke_sidecar_for_remote(");
+        assert!(!sidecar_calls.is_empty(), "(3) no call of invoke_sidecar_for_remote( found");
+        assert!(
+            sidecar_calls
+                .iter()
+                .all(|&at| in_range(at, profile_ctx_range) || in_range(at, sidecar_range)),
+            "(3) invoke_sidecar_for_remote called outside invoke_with_profile_context / itself"
+        );
     }
 }

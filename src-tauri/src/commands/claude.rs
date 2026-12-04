@@ -3821,6 +3821,39 @@ pub async fn claude_account_list(
     Ok(serde_json::to_value(index).unwrap_or(Value::Null))
 }
 
+/// Final owner registration for a local session, done after worktree
+/// preparation. The registered owner profile is the only source of
+/// `options.profileId`: it overwrites whatever the renderer sent, or removes it
+/// when there is no owner profile. Callers hand only this result to the runtime.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub(crate) fn finalize_local_session_options(
+    ctx: &HostContext,
+    window_label: &str,
+    session_id: &str,
+    options: Option<Value>,
+) -> Result<Option<Value>, String> {
+    let profile =
+        notification_cmd::register_agent_session_from_options(ctx, window_label, session_id, options.as_ref())?;
+    Ok(notification_cmd::inject_owner_profile(options, profile.as_deref()))
+}
+
+/// Hands the finalized options to the runtime; a preparation error short-circuits
+/// before the runtime closure is created or called.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub(crate) async fn dispatch_local_session<F, Fut>(
+    prepared: Result<Option<Value>, String>,
+    dispatch: F,
+) -> Result<Value, BridgeError>
+where
+    F: FnOnce(Option<Value>) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, BridgeError>>,
+{
+    match prepared {
+        Ok(options) => dispatch(options).await,
+        Err(message) => Err(BridgeError { message }),
+    }
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn claude_start_session(
@@ -3861,16 +3894,18 @@ pub async fn claude_start_session(
     let options =
         prepare_codex_worktree_options((*worktree_state).clone(), session_id.clone(), options)
             .await?;
-    notification_cmd::register_agent_session_from_options(
+    let prepared = finalize_local_session_options(
         &HostContext::from_app(app.clone()),
         window.label(),
         &session_id,
-        options.as_ref(),
-    )
-    .map_err(|message| BridgeError { message })?;
-    ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
-        .start_session(session_id, options)
-        .await
+        options,
+    );
+    dispatch_local_session(prepared, |options| async move {
+        ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
+            .start_session(session_id, options)
+            .await
+    })
+    .await
 }
 
 #[cfg(feature = "desktop")]
@@ -5977,16 +6012,18 @@ pub async fn claude_resume_session(
     let options =
         prepare_codex_worktree_options((*worktree_state).clone(), session_id.clone(), options)
             .await?;
-    notification_cmd::register_agent_session_from_options(
+    let prepared = finalize_local_session_options(
         &HostContext::from_app(app.clone()),
         window.label(),
         &session_id,
-        options.as_ref(),
-    )
-    .map_err(|message| BridgeError { message })?;
-    ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
-        .resume_session(session_id, sdk_session_id, options)
-        .await
+        options,
+    );
+    dispatch_local_session(prepared, |options| async move {
+        ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
+            .resume_session(session_id, sdk_session_id, options)
+            .await
+    })
+    .await
 }
 
 // claude.clientResume: a remote client (re)opening a session view wants its
@@ -6046,16 +6083,18 @@ pub async fn claude_client_resume(
     let options =
         prepare_codex_worktree_options((*worktree_state).clone(), session_id.clone(), options)
             .await?;
-    notification_cmd::register_agent_session_from_options(
+    let prepared = finalize_local_session_options(
         &HostContext::from_app(app.clone()),
         window.label(),
         &session_id,
-        options.as_ref(),
-    )
-    .map_err(|message| BridgeError { message })?;
-    ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
-        .client_resume(session_id, sdk_session_id, options)
-        .await
+        options,
+    );
+    dispatch_local_session(prepared, |options| async move {
+        ClaudeRuntimeRouter::from_states(app, &state, &codex_state)
+            .client_resume(session_id, sdk_session_id, options)
+            .await
+    })
+    .await
 }
 
 #[cfg(feature = "desktop")]
@@ -6175,6 +6214,140 @@ mod tests {
     use super::*;
     use std::env;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn run_local_dispatch(
+        prepared: Result<Option<Value>, String>,
+    ) -> (Result<Value, BridgeError>, Vec<Option<Value>>) {
+        let seen: Arc<Mutex<Vec<Option<Value>>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = seen.clone();
+        let result = crate::async_rt::block_on(dispatch_local_session(prepared, |options| async move {
+            captured.lock().unwrap().push(options);
+            Ok(json!({ "ok": true }))
+        }));
+        let seen = seen.lock().unwrap().clone();
+        (result, seen)
+    }
+
+    #[test]
+    fn local_owner_profile_start_dispatches_owner_value() {
+        // Restart shape: stopSession -> startSession(cwd, preset, worktree fields), no profileId.
+        let restart = json!({
+            "cwd": "/w",
+            "agentPreset": "claude-code",
+            "useWorktree": true,
+            "worktreePath": "/w/.wt",
+            "worktreeBranch": "b"
+        });
+        let (result, seen) = run_local_dispatch(Ok(notification_cmd::inject_owner_profile(
+            Some(restart.clone()),
+            Some("p1"),
+        )));
+        assert!(result.is_ok());
+        let mut expected = restart;
+        expected["profileId"] = json!("p1");
+        assert_eq!(seen, vec![Some(expected)]);
+    }
+
+    #[test]
+    fn local_owner_profile_resume_dispatches_owner_value() {
+        let resume = json!({
+            "cwd": "/w",
+            "model": "m",
+            "permissionMode": "default",
+            "workspaceId": "ws1",
+            "profileId": "bogus"
+        });
+        let (result, seen) = run_local_dispatch(Ok(notification_cmd::inject_owner_profile(
+            Some(resume),
+            Some("p2"),
+        )));
+        assert!(result.is_ok());
+        assert_eq!(
+            seen,
+            vec![Some(json!({
+                "cwd": "/w",
+                "model": "m",
+                "permissionMode": "default",
+                "workspaceId": "ws1",
+                "profileId": "p2"
+            }))]
+        );
+    }
+
+    #[test]
+    fn local_owner_profile_client_resume_removes_without_owner() {
+        let client_resume = json!({ "cwd": "/w", "historyBefore": 5, "profileId": "bogus" });
+        let (result, seen) = run_local_dispatch(Ok(notification_cmd::inject_owner_profile(
+            Some(client_resume),
+            None,
+        )));
+        assert!(result.is_ok());
+        assert_eq!(seen, vec![Some(json!({ "cwd": "/w", "historyBefore": 5 }))]);
+    }
+
+    #[test]
+    fn local_owner_profile_prepare_error_never_dispatches() {
+        let (result, seen) = run_local_dispatch(Err("collision: session belongs to another profile".into()));
+        let err = result.expect_err("prepare error must be returned");
+        assert!(err.message.contains("session belongs to another profile"));
+        assert!(seen.is_empty(), "router closure must not run after a prepare error");
+    }
+
+    fn command_body<'a>(src: &'a str, signature: &str) -> &'a str {
+        let start = src
+            .find(signature)
+            .unwrap_or_else(|| panic!("command not found: {signature}"));
+        let rest = &src[start..];
+        let end = rest.find("\n}\n").expect("command end");
+        &rest[..end]
+    }
+
+    #[test]
+    fn local_owner_profile_commands_route_through_finalize() {
+        let full = include_str!("claude.rs");
+        // Only production code: drop this test module so its own string literals are not scanned.
+        let src = full
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("production section");
+        for (signature, router_call) in [
+            ("pub async fn claude_start_session(", ".start_session("),
+            ("pub async fn claude_resume_session(", ".resume_session("),
+            ("pub async fn claude_client_resume(", ".client_resume("),
+        ] {
+            let body = command_body(src, signature);
+            assert_eq!(
+                body.matches("finalize_local_session_options(").count(),
+                1,
+                "{signature} must call finalize_local_session_options once"
+            );
+            let dispatch_at = body
+                .find("dispatch_local_session(")
+                .unwrap_or_else(|| panic!("{signature} must dispatch through dispatch_local_session"));
+            let finalize_at = body.find("finalize_local_session_options(").unwrap();
+            assert!(finalize_at < dispatch_at, "{signature}: finalize before dispatch");
+            assert_eq!(
+                body.matches(router_call).count(),
+                1,
+                "{signature} must call the router exactly once"
+            );
+            assert!(
+                body.find(router_call).unwrap() > dispatch_at,
+                "{signature}: router call must live inside the dispatch closure"
+            );
+            assert_eq!(
+                body.matches("register_agent_session_from_options(").count(),
+                1,
+                "{signature}: only the pre-worktree claim may register directly"
+            );
+            let register_at = body.find("register_agent_session_from_options(").unwrap();
+            let prepare_at = body
+                .find("prepare_codex_worktree_options(")
+                .expect("worktree preparation");
+            assert!(register_at < prepare_at, "{signature}: claim before worktree preparation");
+            assert!(prepare_at < finalize_at, "{signature}: finalize after worktree preparation");
+        }
+    }
 
     #[test]
     fn rate_limit_resume_requires_a_live_idle_session_without_pending_input() {

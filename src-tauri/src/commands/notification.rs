@@ -456,14 +456,16 @@ pub fn notification_focus_entry(
     Some(FocusResult { id, window_id })
 }
 
+/// Registers the session owner and returns the owner's profile id (`None` when
+/// nothing was registered or the host has no window profile, e.g. headless).
 pub fn register_agent_session_from_options(
     app: &HostContext,
     window_id: &str,
     session_id: &str,
     options: Option<&Value>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     if session_id.trim().is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     // The window->profile map is GUI-only; headless sessions carry no local
     // window, so the profile id is supplied by the remote session context.
@@ -477,9 +479,31 @@ pub fn register_agent_session_from_options(
         options,
         AgentSessionOwner {
             window_id: Some(window_id.to_string()),
-            profile_id,
+            profile_id: profile_id.clone(),
         },
-    )
+    )?;
+    Ok(profile_id)
+}
+
+/// Makes `options.profileId` equal the registered owner profile: set/overwrite
+/// when `Some`, remove when `None`. Every other field is left untouched.
+pub(crate) fn inject_owner_profile(options: Option<Value>, profile: Option<&str>) -> Option<Value> {
+    match profile {
+        Some(profile) => {
+            let mut options = match options {
+                Some(Value::Object(map)) => Value::Object(map),
+                _ => Value::Object(serde_json::Map::new()),
+            };
+            options["profileId"] = Value::String(profile.to_string());
+            Some(options)
+        }
+        None => options.map(|mut options| {
+            if let Some(map) = options.as_object_mut() {
+                map.remove("profileId");
+            }
+            options
+        }),
+    }
 }
 
 /// Remote attachment shares the real profile/window owner. A synthetic remote
@@ -488,7 +512,7 @@ pub fn register_remote_agent_session_from_options(
     app: &HostContext,
     session_id: &str,
     options: Option<&Value>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let requested_profile = options.and_then(|value| string_option(value, "profileId"));
     let state = app.state::<AgentNotificationState>();
     let existing = state.lock_owners().get(session_id).cloned();
@@ -503,9 +527,10 @@ pub fn register_remote_agent_session_from_options(
                 ));
             }
             if state.lock().contains_key(session_id) {
-                return Ok(());
+                return Ok(existing.profile_id.clone());
             }
-            return register_agent_session_for_owner(app, session_id, options, existing.clone());
+            register_agent_session_for_owner(app, session_id, options, existing.clone())?;
+            return Ok(existing.profile_id.clone());
         }
     }
     #[cfg(feature = "desktop")]
@@ -531,7 +556,7 @@ pub fn register_remote_agent_session_from_options(
     }
     let owner = AgentSessionOwner {
         window_id: saved_owner.map(|(window, _)| window),
-        profile_id: Some(profile_id),
+        profile_id: Some(profile_id.clone()),
     };
     // Migrate the old synthetic owner without altering its live metadata.
     if existing.is_some() {
@@ -540,10 +565,11 @@ pub fn register_remote_agent_session_from_options(
         if let Some(session) = sessions.get_mut(session_id) {
             session.window_id = owner.window_id;
             session.profile_id = owner.profile_id;
-            return Ok(());
+            return Ok(Some(profile_id));
         }
     }
-    register_agent_session_for_owner(app, session_id, options, owner)
+    register_agent_session_for_owner(app, session_id, options, owner)?;
+    Ok(Some(profile_id))
 }
 
 fn register_agent_session_for_owner(
@@ -1425,6 +1451,73 @@ mod tests {
         assert_eq!(reset.sdk_session_id, None);
         assert_eq!(reset.latest_meta, None);
         assert_eq!(reset.codex_sandbox_mode.as_deref(), Some("read-only"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn local_owner_profile_inject_sets_overwrites_and_removes() {
+        assert_eq!(
+            inject_owner_profile(None, Some("p1")),
+            Some(json!({ "profileId": "p1" }))
+        );
+        assert_eq!(
+            inject_owner_profile(Some(json!({ "cwd": "/w", "profileId": "bogus" })), Some("p1")),
+            Some(json!({ "cwd": "/w", "profileId": "p1" }))
+        );
+        assert_eq!(
+            inject_owner_profile(Some(json!({ "cwd": "/w", "profileId": "bogus" })), None),
+            Some(json!({ "cwd": "/w" }))
+        );
+        assert_eq!(inject_owner_profile(None, None), None);
+    }
+
+    #[test]
+    #[cfg(not(feature = "desktop"))]
+    fn headless_owner_profile_local_finalize_uses_registration_result() {
+        let root = std::env::temp_dir().join(format!(
+            "bat-local-finalize-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = AgentNotificationState::default();
+        let mut host =
+            crate::host_context::HeadlessHost::new(Some(root.clone()), Arc::new(|_, _| {}));
+        host.manage(state.clone());
+        let app = HostContext::from_headless(Arc::new(host));
+        let options = json!({
+            "cwd": "/w",
+            "agentPreset": "claude-code",
+            "useWorktree": true,
+            "worktreePath": "/w/.wt",
+            "profileId": "bogus"
+        });
+        let finalized = crate::commands::claude::finalize_local_session_options(
+            &app,
+            "main",
+            "local-finalize",
+            Some(options),
+        )
+        .unwrap()
+        .expect("options stay present");
+        // Headless local registration has no window owner profile (F12), so
+        // the renderer-supplied value must be removed, not passed through.
+        assert!(finalized.get("profileId").is_none());
+        assert_eq!(
+            finalized,
+            json!({
+                "cwd": "/w",
+                "agentPreset": "claude-code",
+                "useWorktree": true,
+                "worktreePath": "/w/.wt"
+            })
+        );
+        let owner = state.lock_owners().get("local-finalize").unwrap().clone();
+        assert_eq!(owner.window_id.as_deref(), Some("main"));
+        assert_eq!(owner.profile_id, None);
         std::fs::remove_dir_all(root).unwrap();
     }
 
