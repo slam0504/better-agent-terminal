@@ -22,6 +22,11 @@ on:
         description: 'Original run for the same tag, whose successful updater metadata recovery must retain'
         required: false
         type: string
+      create_tag:
+        description: 'Create and push release_tag at the selected branch/ref commit if it does not exist yet'
+        required: false
+        type: boolean
+        default: false
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -32,10 +37,87 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
     outputs:
       win_labels: ${{ steps.win-runner.outputs.labels }}
 
     steps:
+      - name: Validate release inputs and signing prerequisites
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release_tag '$RELEASE_TAG'. Expected semantic version tag like v3.2.10 or v3.2.10-pre.1."
+            exit 1
+          fi
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::Missing required TAURI_SIGNING_PRIVATE_KEY secret. Generate a minisign keypair from the repo root with 'pnpm exec -- tauri signer generate --write-keys ~/.tauri/slam0504-bat.key' and configure secrets per docs/release-fork-setup.md."
+            exit 1
+          fi
+
+      - name: Ensure release tag exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CREATE_TAG: ${{ inputs.create_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          resp_file=$(mktemp)
+          err_file=$(mktemp)
+          trap 'rm -f "$resp_file" "$err_file"' EXIT
+
+          set +e
+          gh api -i "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >"$resp_file" 2>"$err_file"
+          rc=$?
+          set -e
+
+          status=$(awk 'NR==1 {print $2; exit}' "$resp_file" | tr -d '\r')
+          if [ "$rc" -ne 0 ] && [ "$status" != "404" ]; then
+            cat "$err_file" >&2 || true
+            cat "$resp_file" >&2 || true
+            exit "$rc"
+          fi
+
+          exact_ref=""
+          if [ "$status" != "404" ]; then
+            body=$(tr -d '\r' < "$resp_file" | awk 'BEGIN{in_body=0} in_body{print} /^$/{in_body=1}')
+            exact_ref=$(printf '%s' "$body" | jq -c --arg ref "refs/tags/$RELEASE_TAG" '
+              if type == "array" then
+                map(select(.ref == $ref)) | .[0] // empty
+              else
+                select(.ref == $ref)
+              end
+            ')
+          fi
+
+          if [ -n "$exact_ref" ]; then
+            obj_type=$(printf '%s' "$exact_ref" | jq -r '.object.type')
+            obj_sha=$(printf '%s' "$exact_ref" | jq -r '.object.sha')
+            if [ "$obj_type" = "tag" ]; then
+              resolved_sha=$(gh api "repos/$GH_REPO/git/tags/$obj_sha" --jq '.object.sha')
+            else
+              resolved_sha="$obj_sha"
+            fi
+            if [ "$CREATE_TAG" = "true" ] && [ "$resolved_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $RELEASE_TAG already exists at commit $resolved_sha (current ref commit is $GITHUB_SHA); use create_tag=false to rebuild the existing tag or pick a new version."
+              exit 1
+            fi
+            echo "Tag $RELEASE_TAG already exists (commit $resolved_sha)."
+          elif [ "$CREATE_TAG" = "true" ]; then
+            echo "Creating lightweight tag refs/tags/$RELEASE_TAG at $GITHUB_SHA..."
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f "ref=refs/tags/$RELEASE_TAG" \
+              -f "sha=$GITHUB_SHA" >/dev/null
+            echo "Created tag $RELEASE_TAG -> $GITHUB_SHA."
+          else
+            echo "::error::Tag $RELEASE_TAG does not exist on $GH_REPO. Push the tag first or re-run with create_tag=true."
+            exit 1
+          fi
+
       - name: Validate recovery inputs
         env:
           MACOS_ONLY: ${{ inputs.macos_only }}
@@ -629,6 +711,7 @@ jobs:
         run: pnpm run update:release-version
 
       - name: Verify macOS signing secrets
+        id: mac-signing
         if: env.BUILD_MATRIX_ENTRY == 'true' && matrix.platform == 'mac'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE || secrets.APPLE_CERTIFICATE_P12 }}
@@ -636,15 +719,30 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD || secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        shell: bash
         run: |
-          test -n "$APPLE_CERTIFICATE" || (echo "Missing APPLE_CERTIFICATE or APPLE_CERTIFICATE_P12 secret" && exit 1)
-          test -n "$APPLE_CERTIFICATE_PASSWORD" || (echo "Missing APPLE_CERTIFICATE_PASSWORD secret" && exit 1)
-          test -n "$APPLE_ID" || (echo "Missing APPLE_ID secret" && exit 1)
-          test -n "$APPLE_PASSWORD" || (echo "Missing APPLE_PASSWORD or APPLE_APP_SPECIFIC_PASSWORD secret" && exit 1)
-          test -n "$APPLE_TEAM_ID" || (echo "Missing APPLE_TEAM_ID secret" && exit 1)
+          set -euo pipefail
+          present=0
+          missing=()
+          if [ -n "${APPLE_CERTIFICATE:-}" ]; then present=$((present + 1)); else missing+=("APPLE_CERTIFICATE/APPLE_CERTIFICATE_P12"); fi
+          if [ -n "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then present=$((present + 1)); else missing+=("APPLE_CERTIFICATE_PASSWORD"); fi
+          if [ -n "${APPLE_ID:-}" ]; then present=$((present + 1)); else missing+=("APPLE_ID"); fi
+          if [ -n "${APPLE_PASSWORD:-}" ]; then present=$((present + 1)); else missing+=("APPLE_PASSWORD/APPLE_APP_SPECIFIC_PASSWORD"); fi
+          if [ -n "${APPLE_TEAM_ID:-}" ]; then present=$((present + 1)); else missing+=("APPLE_TEAM_ID"); fi
+
+          if [ "$present" -eq 0 ]; then
+            echo "::warning::Apple Developer ID secrets not configured; building unsigned, unnotarized macOS bundle."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Partial Apple Developer ID configuration. Missing secret(s): ${missing[*]}"
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Verify Apple notarization credentials
-        if: env.BUILD_MATRIX_ENTRY == 'true' && matrix.platform == 'mac' && env.RUN_RELEASE_VERIFICATION == 'true'
+        if: env.BUILD_MATRIX_ENTRY == 'true' && matrix.platform == 'mac' && env.RUN_RELEASE_VERIFICATION == 'true' && steps.mac-signing.outputs.configured == 'true'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD || secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -711,7 +809,7 @@ jobs:
         run: node scripts/stable-rust-crates-cache.mjs restore
 
       - name: Sign macOS resource binaries
-        if: env.BUILD_MATRIX_ENTRY == 'true' && matrix.platform == 'mac' && matrix.bundle_mode == 'all-in-one'
+        if: env.BUILD_MATRIX_ENTRY == 'true' && matrix.platform == 'mac' && matrix.bundle_mode == 'all-in-one' && steps.mac-signing.outputs.configured == 'true'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE || secrets.APPLE_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -721,13 +819,6 @@ jobs:
       - name: Build Linux Tauri release bundle
         if: env.BUILD_MATRIX_ENTRY == 'true' && matrix.platform == 'linux'
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE || secrets.APPLE_CERTIFICATE_P12 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD || secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_PROVIDER_SHORT_NAME: ${{ secrets.APPLE_PROVIDER_SHORT_NAME }}
           # Sign the updater artifacts (.AppImage.sig) with the minisign key.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -739,7 +830,10 @@ jobs:
           # subprocess inline in the build log. Harmless on the x64 leg, but scoped
           # to arm64 to keep stable x64 logs clean.
           DEBUG: ${{ matrix.arch == 'arm64' && '1' || '' }}
-        run: node scripts/tauri-build-mode.mjs --mode ${{ matrix.bundle_mode }} --bundles ${{ matrix.bundle }} --verbose
+        shell: bash
+        run: |
+          [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] || unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          node scripts/tauri-build-mode.mjs --mode ${{ matrix.bundle_mode }} --bundles ${{ matrix.bundle }} --verbose
 
       - name: Diagnose arm64 AppImage failure
         if: ${{ failure() && matrix.platform == 'linux' && matrix.arch == 'arm64' }}
@@ -798,6 +892,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: bash
         run: |
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_SIGNING_IDENTITY APPLE_PROVIDER_SHORT_NAME TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            [ -n "${!v:-}" ] || unset "$v"
+          done
           if [ "${{ matrix.platform }}" = "mac" ]; then
             # Finder/disk-image attachment can fail transiently on hosted macOS.
             # Keep verbose bundler diagnostics and retry once on the same build.
@@ -1056,6 +1153,7 @@ jobs:
       - name: Ensure manifests release exists
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release view manifests >/dev/null 2>&1 || \
             gh release create manifests \
@@ -1066,26 +1164,27 @@ jobs:
       - name: Publish update manifests
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         # Uploads the latest-*.json manifests AND the fixed-name updater bundles
         # (*.app.tar.gz / *.AppImage.tar.gz). --clobber overwrites the previous
         # release's bundles so the pinned release never accumulates old versions.
         run: gh release upload manifests manifests-out/* --clobber
 
       - name: Update Homebrew tap
-        if: ${{ !contains(env.RELEASE_TAG, '-pre') && steps.legs.outputs.has_mac == 'true' }}
+        if: ${{ !contains(env.RELEASE_TAG, '-pre') && steps.legs.outputs.has_mac == 'true' && secrets.TAP_GITHUB_TOKEN != '' && vars.HOMEBREW_TAP_REPOSITORY != '' }}
         uses: peter-evans/repository-dispatch@v3
         with:
           token: ${{ secrets.TAP_GITHUB_TOKEN }}
-          repository: tonyq-org/homebrew-tap
+          repository: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
           event-type: update-cask
           client-payload: '{"version": "${{ steps.version.outputs.VERSION }}"}'
 
       - name: Update Homebrew tap (pre-release)
-        if: ${{ contains(env.RELEASE_TAG, '-pre') && steps.legs.outputs.has_mac == 'true' }}
+        if: ${{ contains(env.RELEASE_TAG, '-pre') && steps.legs.outputs.has_mac == 'true' && secrets.TAP_GITHUB_TOKEN != '' && vars.HOMEBREW_TAP_REPOSITORY != '' }}
         uses: peter-evans/repository-dispatch@v3
         with:
           token: ${{ secrets.TAP_GITHUB_TOKEN }}
-          repository: tonyq-org/homebrew-tap
+          repository: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
           event-type: update-cask-pre
           client-payload: '{"version": "${{ steps.version.outputs.VERSION }}"}'
 
@@ -1128,18 +1227,21 @@ jobs:
     steps:
       - name: Check if Chocolatey publish is enabled
         id: gate
+        env:
+          CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
+          ENABLE_CHOCO_PUBLISH: ${{ vars.ENABLE_CHOCO_PUBLISH }}
         shell: bash
         run: |
-          # Chocolatey package pending review — skip until after 2026-04-30 UTC
-          if [[ "$(date -u +%Y%m%d)" -lt "20260501" ]]; then
-            echo "skip=true" >> $GITHUB_OUTPUT
-            echo "Skipping: Chocolatey package not yet approved"
+          if [ "${ENABLE_CHOCO_PUBLISH:-}" = "true" ] && [ -n "${CHOCO_API_KEY:-}" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Chocolatey publish is enabled."
           else
-            echo "skip=false" >> $GITHUB_OUTPUT
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping Chocolatey publish: requires vars.ENABLE_CHOCO_PUBLISH == 'true' and secrets.CHOCO_API_KEY."
           fi
 
       - name: Checkout code
-        if: steps.gate.outputs.skip != 'true' && steps.winartifact.outcome == 'success'
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_TAG }}
@@ -1148,7 +1250,7 @@ jobs:
       # is no artifact to package, and that must not fail the run — the other
       # platforms have already shipped.
       - name: Download Windows artifact
-        if: steps.gate.outputs.skip != 'true' && steps.winartifact.outcome == 'success'
+        if: steps.gate.outputs.skip != 'true'
         id: winartifact
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -1298,6 +1400,8 @@ jobs:
         run: pnpm install --frozen-lockfile --prefer-offline
 
       - name: Update version metadata
+        env:
+          VERSION: ${{ env.RELEASE_TAG }}
         run: pnpm run update:release-version
 
       - name: Prepare bundle resources (${{ matrix.bundle_target }}, all-in-one)

@@ -1351,7 +1351,7 @@ Reference: https://github.com/ind-igo/cx`
               <h3>{t('settings.remoteAccess')}</h3>
               <p className="settings-hint" style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
                 {t('settings.remoteAccessHint')}{' '}
-                <a href="https://github.com/tony1223/better-agent-terminal#remote-access--mobile-connect"
+                <a href="https://github.com/slam0504/better-agent-terminal#remote-access--mobile-connect"
                   style={{ color: '#58a6ff' }}
                   onClick={e => { e.preventDefault(); openExternal(e.currentTarget.href) }}>
                   {t('settings.remoteAccessReadme')}
@@ -1498,7 +1498,7 @@ Reference: https://github.com/ind-igo/cx`
                   {t('settings.mobileConnectHint')}{' '}
                   <a href="https://tailscale.com/" style={{ color: '#58a6ff' }} onClick={e => { e.preventDefault(); openExternal(e.currentTarget.href) }}>Tailscale</a>{' '}
                   {t('settings.mobileConnectSeeReadme')}{' '}
-                  <a href="https://github.com/tony1223/better-agent-terminal#remote-access--mobile-connect" style={{ color: '#58a6ff' }} onClick={e => { e.preventDefault(); openExternal(e.currentTarget.href) }}>{t('settings.remoteAccessReadme')}</a>。
+                  <a href="https://github.com/slam0504/better-agent-terminal#remote-access--mobile-connect" style={{ color: '#58a6ff' }} onClick={e => { e.preventDefault(); openExternal(e.currentTarget.href) }}>{t('settings.remoteAccessReadme')}</a>。
                 </p>
                 {!qrDataUrl ? (
                   <>

@@ -87,6 +87,7 @@
     "test:tauri-resources": "node tests/check-tauri-resources.test.mjs",
     "test:release-asset-names": "node tests/normalize-release-asset-names.test.mjs",
     "test:update-manifest": "node tests/generate-update-manifest.test.mjs",
+    "test:fork-release-config": "node tests/fork-release-config.test.mjs",
     "test:tauri-preview-readiness": "node tests/check-tauri-preview-readiness.test.mjs",
     "fetch:node-runtime": "node scripts/fetch-node-runtime.mjs",
     "sync:runtime-catalog": "node scripts/sync-runtime-catalog.mjs",

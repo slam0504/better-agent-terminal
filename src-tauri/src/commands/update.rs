@@ -12,7 +12,7 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 const GITHUB_LATEST_RELEASE: &str =
-    "https://api.github.com/repos/tony1223/better-agent-terminal/releases/latest";
+    "https://api.github.com/repos/slam0504/better-agent-terminal/releases/latest";
 
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
@@ -68,7 +68,7 @@ pub fn update_get_bundle_mode(app: tauri::AppHandle) -> &'static str {
 }
 
 const MANIFEST_BASE: &str =
-    "https://github.com/tony1223/better-agent-terminal/releases/download/manifests";
+    "https://github.com/slam0504/better-agent-terminal/releases/download/manifests";
 
 /// Resolve the Tauri-updater manifest URL for the requested channel and the
 /// build's own bundle mode (so a lightweight install only ever upgrades to a
@@ -351,5 +351,20 @@ mod tests {
             manifest_endpoint("stable", "all-in-one").ends_with("/latest-stable-all-in-one.json")
         );
         assert!(manifest_endpoint("pre", "lightweight").ends_with("/latest-pre-lightweight.json"));
+    }
+
+    #[test]
+    fn updater_endpoints_target_fork_repository() {
+        assert!(GITHUB_LATEST_RELEASE.contains("slam0504/better-agent-terminal"));
+        assert!(!GITHUB_LATEST_RELEASE.contains("tony1223"));
+        assert!(MANIFEST_BASE.contains("slam0504/better-agent-terminal"));
+        assert!(!MANIFEST_BASE.contains("tony1223"));
+
+        let stable_endpoint = manifest_endpoint("stable", "all-in-one");
+        assert_eq!(
+            stable_endpoint,
+            "https://github.com/slam0504/better-agent-terminal/releases/download/manifests/latest-stable-all-in-one.json"
+        );
+        assert!(!stable_endpoint.contains("tony1223"));
     }
 }

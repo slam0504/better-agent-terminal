@@ -16,16 +16,9 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const REPO = 'tony1223/better-agent-terminal'
+const DEFAULT_REPO = 'slam0504/better-agent-terminal'
 const defaultArtifactsDir = resolve('artifacts')
 const defaultOutDir = resolve('manifests-out')
-
-// Separate updater bundles (.app.tar.gz / .AppImage.tar.gz) are published to the
-// pinned `manifests` release under a fixed, per-channel/mode/target name and
-// clobbered each release — keeping the versioned release free of confusing
-// download-which-one *.tar.gz assets. Installers that double as the updater
-// target (Windows .exe, bare Linux .AppImage) stay on the versioned release.
-const MANIFESTS_RELEASE_BASE = `https://github.com/${REPO}/releases/download/manifests`
 
 function updaterTarballExt(assetName) {
   if (assetName.endsWith('.app.tar.gz')) return '.app.tar.gz'
@@ -63,13 +56,20 @@ export async function generateUpdateManifests(options = {}) {
   const artifactsDir = resolve(options.artifactsDir || defaultArtifactsDir)
   const outDir = resolve(options.outDir || defaultOutDir)
   const tag = options.tag || process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME
+  const repo = options.repo || process.env.BAT_RELEASE_REPO || process.env.GITHUB_REPOSITORY || DEFAULT_REPO
   const pubDate = options.pubDate || new Date().toISOString()
 
   if (!tag) throw new Error('missing release tag; set RELEASE_TAG')
 
   const channel = channelForTag(tag)
   const version = stripV(tag)
-  const releaseBase = `https://github.com/${REPO}/releases/download/${tag}`
+  // Separate updater bundles (.app.tar.gz / .AppImage.tar.gz) are published to the
+  // pinned `manifests` release under a fixed, per-channel/mode/target name and
+  // clobbered each release — keeping the versioned release free of confusing
+  // download-which-one *.tar.gz assets. Installers that double as the updater
+  // target (Windows .exe, bare Linux .AppImage) stay on the versioned release.
+  const manifestsReleaseBase = `https://github.com/${repo}/releases/download/manifests`
+  const releaseBase = `https://github.com/${repo}/releases/download/${tag}`
 
   const metaFiles = await findMetaFiles(artifactsDir)
   if (metaFiles.length === 0) {
@@ -109,7 +109,7 @@ export async function generateUpdateManifests(options = {}) {
       } catch (err) {
         throw new Error(`updater bundle missing for ${target} (${mode}): expected ${src} — ${err?.message || err}`)
       }
-      url = `${MANIFESTS_RELEASE_BASE}/${fixedName}`
+      url = `${manifestsReleaseBase}/${fixedName}`
     } else {
       // Installer that doubles as the updater target (Windows .exe, bare Linux
       // .AppImage): it already ships on the versioned release.

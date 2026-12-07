@@ -15,7 +15,7 @@ Manage multiple project terminals in one window, with built-in Claude Code and C
 
 Version 3.0 is the Tauri-only release. The Electron runtime has been removed; the app now uses a Rust/Tauri host, a React renderer, and a small bundled Node sidecar only where JavaScript SDK/runtime support is still required.
 
-[Download Latest Release](https://github.com/tony1223/better-agent-terminal/releases/latest)
+[Download Latest Release](https://github.com/slam0504/better-agent-terminal/releases/latest)
 
 ### Mobile Apps
 
@@ -259,23 +259,23 @@ Some tasks are too long to finish in a single turn — the agent stops mid-plan,
 
 ## Quick Start
 
-### Option 1: Homebrew (macOS)
+### Option 1: Homebrew (macOS) *(Optional Fork Tap)*
+
+Homebrew cask updates are only published if the fork maintainer configures `HOMEBREW_TAP_REPOSITORY` and `TAP_GITHUB_TOKEN` (see [Fork Release Setup](docs/release-fork-setup.md)). When a fork tap is configured, install via:
 
 ```bash
-brew install --cask tonyq-org/tap/better-agent-terminal
+brew install --cask <owner>/tap/better-agent-terminal
 ```
 
-### Option 2: Chocolatey (Windows) *(coming soon)*
+Otherwise, use [Option 3: Download Release](#option-3-download-release) or [Option 5: Quick Install (Script)](#option-5-quick-install-script).
 
-```powershell
-choco install better-agent-terminal
-```
+### Option 2: Chocolatey (Windows) *(Optional)*
 
-> Package is currently pending review on Chocolatey.org.
+Chocolatey publishing is disabled by default on this fork unless `ENABLE_CHOCO_PUBLISH=true` and `CHOCO_API_KEY` are configured (see [Fork Release Setup](docs/release-fork-setup.md)).
 
 ### Option 3: Download Release
 
-Download from [Releases](https://github.com/tony1223/better-agent-terminal/releases/latest) for your platform:
+Download from [Releases](https://github.com/slam0504/better-agent-terminal/releases/latest) for your platform:
 
 | Platform | Format | Architectures |
 |---|---|---|
@@ -319,7 +319,7 @@ xvfb-run -a ./BetterAgentTerminal-<version>-arm64.AppImage --bat-server
 - A Claude account (sign in via `/login` inside the app, or pre-authenticate the [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) — the binary is bundled, no separate global install required)
 
 ```bash
-git clone https://github.com/tony1223/better-agent-terminal.git
+git clone https://github.com/slam0504/better-agent-terminal.git
 cd better-agent-terminal
 corepack enable
 pnpm install
@@ -346,7 +346,7 @@ pnpm run tauri:build:debug
 Run the following command in your terminal (macOS, Linux, or Windows with Git Bash/MSYS2):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tony1223/better-agent-terminal/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/slam0504/better-agent-terminal/main/install.sh | bash
 ```
 
 This script will detect your OS and install the application to the standard location.
@@ -564,18 +564,16 @@ Set the `BAT_DEBUG=1` environment variable to enable disk-based debug logging. L
 
 ### Version Format
 
-Follows semantic versioning: `vMAJOR.MINOR.PATCH` (e.g., `v2.2.27`)
+Follows semantic versioning: `vMAJOR.MINOR.PATCH` (e.g., `v3.2.10`)
 
-Pre-release versions use the `-pre.N` suffix (e.g., `v2.2.28-pre.1`). Tags containing `-pre` are automatically marked as pre-release on GitHub and do not update the Homebrew tap.
+Pre-release versions use the `-pre.N` suffix (e.g., `v3.2.10-pre.1`). Tags containing `-pre` are automatically marked as pre-release on GitHub, publish to `latest-pre-*.json` updater manifests, and skip Chocolatey publishing.
 
-### Automated Release (GitHub Actions)
+### Fork Release (GitHub Actions `workflow_dispatch`)
 
-Push a tag to trigger builds for all platforms:
+This fork tracks upstream and **does not** automatically trigger releases when syncing upstream commits or tags. Releases are explicitly triggered by the maintainer via **Actions → Release → Run workflow** (`workflow_dispatch`):
 
-```bash
-git tag v2.2.28
-git push origin v2.2.28
-```
+- Provide `release_tag` (e.g., `v3.2.10`), and optionally set `create_tag=true` to create and push the tag at the selected branch/commit automatically.
+- See [docs/release-fork-setup.md](docs/release-fork-setup.md) for Tauri updater minisign keypair setup, required/optional GitHub Actions Secrets & Variables, upstream sync workflow, and full release inputs.
 
 ---
 
