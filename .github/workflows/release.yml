@@ -1170,8 +1170,23 @@ jobs:
         # release's bundles so the pinned release never accumulates old versions.
         run: gh release upload manifests manifests-out/* --clobber
 
+      - name: Check if Homebrew tap update is configured
+        id: homebrew-tap
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          HOMEBREW_TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
+        shell: bash
+        run: |
+          if [ -n "${TAP_GITHUB_TOKEN:-}" ] && [ -n "${HOMEBREW_TAP_REPOSITORY:-}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Homebrew tap update is configured for $HOMEBREW_TAP_REPOSITORY."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Homebrew tap update: requires secrets.TAP_GITHUB_TOKEN and vars.HOMEBREW_TAP_REPOSITORY."
+          fi
+
       - name: Update Homebrew tap
-        if: ${{ !contains(env.RELEASE_TAG, '-pre') && steps.legs.outputs.has_mac == 'true' && secrets.TAP_GITHUB_TOKEN != '' && vars.HOMEBREW_TAP_REPOSITORY != '' }}
+        if: ${{ !contains(env.RELEASE_TAG, '-pre') && steps.legs.outputs.has_mac == 'true' && steps.homebrew-tap.outputs.configured == 'true' }}
         uses: peter-evans/repository-dispatch@v3
         with:
           token: ${{ secrets.TAP_GITHUB_TOKEN }}
@@ -1180,7 +1195,7 @@ jobs:
           client-payload: '{"version": "${{ steps.version.outputs.VERSION }}"}'
 
       - name: Update Homebrew tap (pre-release)
-        if: ${{ contains(env.RELEASE_TAG, '-pre') && steps.legs.outputs.has_mac == 'true' && secrets.TAP_GITHUB_TOKEN != '' && vars.HOMEBREW_TAP_REPOSITORY != '' }}
+        if: ${{ contains(env.RELEASE_TAG, '-pre') && steps.legs.outputs.has_mac == 'true' && steps.homebrew-tap.outputs.configured == 'true' }}
         uses: peter-evans/repository-dispatch@v3
         with:
           token: ${{ secrets.TAP_GITHUB_TOKEN }}

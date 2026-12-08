@@ -195,18 +195,39 @@ test('release.yml: manifests GH_REPO and Homebrew tap gating on TAP_GITHUB_TOKEN
   const ensureManifests = getSection(releaseYml, '- name: Ensure manifests release exists', '- name: Publish update manifests')
   assert.match(ensureManifests, /GH_REPO:\s*\$\{\{\s*github\.repository\s*\}\}/)
 
-  const publishManifests = getSection(releaseYml, '- name: Publish update manifests', '- name: Update Homebrew tap')
+  const publishManifests = getSection(releaseYml, '- name: Publish update manifests', '- name: Check if Homebrew tap update is configured')
   assert.match(publishManifests, /GH_REPO:\s*\$\{\{\s*github\.repository\s*\}\}/)
 
+  const tapGate = getSection(releaseYml, '- name: Check if Homebrew tap update is configured', '- name: Update Homebrew tap\n')
+  assert.match(tapGate, /id:\s*homebrew-tap/)
+  assert.match(tapGate, /TAP_GITHUB_TOKEN:\s*\$\{\{\s*secrets\.TAP_GITHUB_TOKEN\s*\}\}/)
+  assert.match(tapGate, /HOMEBREW_TAP_REPOSITORY:\s*\$\{\{\s*vars\.HOMEBREW_TAP_REPOSITORY\s*\}\}/)
+  assert.match(tapGate, /configured=true/)
+  assert.match(tapGate, /configured=false/)
+
   const tapStable = getSection(releaseYml, '- name: Update Homebrew tap\n', '- name: Update Homebrew tap (pre-release)')
-  assert.match(tapStable, /secrets\.TAP_GITHUB_TOKEN != ''/)
-  assert.match(tapStable, /vars\.HOMEBREW_TAP_REPOSITORY != ''/)
+  assert.match(tapStable, /steps\.homebrew-tap\.outputs\.configured == 'true'/)
   assert.match(tapStable, /repository:\s*\$\{\{\s*vars\.HOMEBREW_TAP_REPOSITORY\s*\}\}/)
 
   const tapPre = getSection(releaseYml, '- name: Update Homebrew tap (pre-release)', '- name: Clear the in-progress banner')
-  assert.match(tapPre, /secrets\.TAP_GITHUB_TOKEN != ''/)
-  assert.match(tapPre, /vars\.HOMEBREW_TAP_REPOSITORY != ''/)
+  assert.match(tapPre, /steps\.homebrew-tap\.outputs\.configured == 'true'/)
   assert.match(tapPre, /repository:\s*\$\{\{\s*vars\.HOMEBREW_TAP_REPOSITORY\s*\}\}/)
+
+  // GitHub Actions forbids referencing `secrets.*` directly in any job/step `if:` expression
+  for (const [label, content] of [
+    [releaseWorkflowPath, releaseYml],
+    [dispatchWorkflowPath, dispatchYml],
+  ]) {
+    for (const line of content.split(/\r?\n/)) {
+      if (/^\s*if\s*:/.test(line)) {
+        assert.doesNotMatch(
+          line,
+          /\bsecrets\./,
+          `${label} must not reference secrets.* inside an if: expression: ${line.trim()}`,
+        )
+      }
+    }
+  }
 })
 
 test('release.yml: choco gated on ENABLE_CHOCO_PUBLISH == true + CHOCO_API_KEY without premature winartifact check', () => {
