@@ -12,6 +12,7 @@ import { ResizeHandle } from './ResizeHandle'
 import { FolderPicker } from './FolderPicker'
 import { NewTerminalQuickPick, type QuickPickChoice } from './NewTerminalQuickPick'
 import { AgentPresetId, getAgentPreset, getVisiblePresets } from '../types/agent-presets'
+import { isSdkPanelKind, resolvePanelKind, shouldSkipPtyCreation } from '../utils/agent-panel-kind'
 import { isProcfileName } from '../utils/procfile-parser'
 import { getHostUsageSnapshot, subscribeHostUsage, type HostUsageSnapshot } from '../utils/claude-usage-cache'
 import {
@@ -542,11 +543,12 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
         `focused=${focusedTerminalId?.slice(0, 8) ?? 'none'}`,
       )
     }
-    if (!preset) {
+    if (!preset || !accountTerminal) {
       setAccountChip(null)
       return
     }
-    if (preset === 'codex-agent' || preset === 'codex-agent-worktree') {
+    const accountPanelKind = resolvePanelKind(accountTerminal)
+    if (accountPanelKind === 'codex' && preset !== 'codex-fugu') {
       try {
         const result = await host.codex.accountList() as { accounts?: CodexAccountEntry[]; activeCodexHome?: string }
         // Only real, signed-in accounts count: drop entries with no resolvable
@@ -585,7 +587,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
       }
       return
     }
-    if (preset === 'claude-code' || preset === 'claude-code-v2' || preset === 'claude-code-worktree' || preset === 'claude-channel' || preset === 'claude-cli-agent') {
+    if (accountPanelKind === 'claude-sdk' || preset === 'claude-channel' || preset === 'claude-cli-agent') {
       try {
         const [info, list] = await Promise.all([
           (host.claude.getAccountInfo(accountTerminal.id) as Promise<{ email?: string; organization?: string; subscriptionType?: string } | null>).catch(() => null),
@@ -617,7 +619,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
       }
       return
     }
-    if (preset === 'agy-agent' || preset === 'agy-agent-worktree') {
+    if (accountPanelKind === 'agy') {
       try {
         const info = await (host.claude.getAccountInfo(accountTerminal.id) as Promise<{
           agentInfo?: { name?: string; title?: string; version?: string } | null
@@ -831,11 +833,8 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
         // Restored terminals: start PTY processes for non-Claude terminals
         // Claude agent terminals will be started by ClaudeAgentPanel on mount
         for (const terminal of terminals) {
-          // Worker terminals manage their own PTYs internally via WorkerPanel
-          if (terminal.procfilePath) continue
-          if (terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-channel' || terminal.agentPreset === 'claude-cli-agent' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'agy-agent' || terminal.agentPreset === 'agy-agent-worktree') continue
-          // Claude CLI presets are started by ClaudeCliPanel so it can own session restore.
-          if (terminal.agentPreset === 'claude-cli' || terminal.agentPreset === 'claude-cli-worktree') continue
+          // Skip PTY creation for Worker, SDK/Channel/CLI agents, and unsupported future-host tabs.
+          if (shouldSkipPtyCreation(terminal)) continue
           const created = await createWorkspacePty({
             id: terminal.id,
             cwd: terminal.cwd || workspace.folderPath,
@@ -894,7 +893,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
           } else {
             agentTerminal = workspaceStore.addTerminal(workspace.id, defaultAgent as AgentPresetId)
           }
-          if (defaultAgent !== 'claude-cli' && defaultAgent !== 'claude-cli-worktree' && defaultAgent !== 'claude-cli-agent' && defaultAgent !== 'claude-code' && defaultAgent !== 'claude-channel' && defaultAgent !== 'claude-code-v2' && defaultAgent !== 'claude-code-worktree' && defaultAgent !== 'codex-agent' && defaultAgent !== 'codex-agent-worktree' && defaultAgent !== 'agy-agent' && defaultAgent !== 'agy-agent-worktree') {
+          if (!shouldSkipPtyCreation(agentTerminal)) {
             const created = await createWorkspacePty({
               id: agentTerminal.id,
               cwd: workspace.folderPath,
@@ -1119,8 +1118,10 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
     if ((terminal?.agentPreset && terminal.agentPreset !== 'none') || terminal?.worktreePath) {
       setShowCloseConfirm(id)
     } else {
-      // Regular terminals always use PTY
-      host.pty.kill(id)
+      // Regular terminals always use PTY; unsupported tabs have no PTY to kill.
+      if (!terminal || resolvePanelKind(terminal) !== 'unsupported') {
+        host.pty.kill(id)
+      }
       workspaceStore.removeTerminal(id)
       workspaceStore.save()
     }
@@ -1147,7 +1148,9 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
   const handleConfirmClose = useCallback((cleanWorktree = false) => {
     if (showCloseConfirm) {
       const terminal = terminals.find(t => t.id === showCloseConfirm)
-      if (terminal?.agentPreset === 'claude-code' || terminal?.agentPreset === 'claude-code-v2' || terminal?.agentPreset === 'claude-code-worktree' || terminal?.agentPreset === 'codex-agent' || terminal?.agentPreset === 'codex-agent-worktree' || terminal?.agentPreset === 'agy-agent' || terminal?.agentPreset === 'agy-agent-worktree') {
+      const panelKind = terminal ? resolvePanelKind(terminal) : 'terminal'
+      // Preserve pre-refactor SDK session exclusion for `codex-fugu`.
+      if (isSdkPanelKind(panelKind) && terminal?.agentPreset !== 'codex-fugu') {
         host.claude.stopSession(showCloseConfirm)
         if (cleanWorktree && (terminal?.agentPreset === 'claude-code-worktree' || terminal?.agentPreset === 'agy-agent-worktree')) {
           host.claude.cleanupWorktree(showCloseConfirm, true)
@@ -1155,7 +1158,9 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
           host.worktree.remove(showCloseConfirm, true)
         }
       } else {
-        host.pty.kill(showCloseConfirm)
+        if (panelKind !== 'unsupported') {
+          host.pty.kill(showCloseConfirm)
+        }
         // Clean up worktree for PTY-based worktree terminals
         if (cleanWorktree && terminal?.worktreePath) {
           host.worktree.remove(showCloseConfirm, true)
@@ -1170,9 +1175,12 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
   const handleRestart = useCallback(async (id: string) => {
     const terminal = terminals.find(t => t.id === id)
     if (!terminal) return
+    const panelKind = resolvePanelKind(terminal)
+    if (panelKind === 'unsupported') return
     workspaceStore.setTerminalRuntimeError(id, undefined)
     try {
-      if (terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'agy-agent' || terminal.agentPreset === 'agy-agent-worktree') {
+      // Preserve pre-refactor SDK session exclusion for `codex-fugu`.
+      if (isSdkPanelKind(panelKind) && terminal.agentPreset !== 'codex-fugu') {
         // Stop and restart SDK agent session
         await host.claude.stopSession(id)
         await host.claude.startSession(id, {
@@ -1180,7 +1188,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
           agentPreset: terminal.agentPreset,
           ...(terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'agy-agent-worktree' ? { useWorktree: true, worktreePath: terminal.worktreePath, worktreeBranch: terminal.worktreeBranch } : {}),
         })
-      } else if (terminal.agentPreset === 'claude-cli' || terminal.agentPreset === 'claude-cli-worktree' || terminal.agentPreset === 'claude-cli-agent') {
+      } else if (panelKind === 'claude-cli' || terminal.agentPreset === 'claude-cli-agent') {
         await host.pty.kill(id)
         workspaceStore.bumpTerminalClaudeCliRestart(id)
       } else {

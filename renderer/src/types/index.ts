@@ -72,6 +72,7 @@ export interface TerminalInstance {
   workspaceId: string;
   type: 'terminal';              // 統一為 terminal
   agentPreset?: AgentPresetId;   // 可選的 Agent 預設
+  unsupportedAgentPreset?: string; // Client 不認識且非隱藏 debug preset 的原始 agentPreset 字串
   title: string;                 // 系統/官方名稱
   alias?: string;                // 使用者手動命名，UI 顯示優先使用
   pid?: number;

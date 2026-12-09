@@ -1990,6 +1990,91 @@ mod profile_context_integration_tests {
         .is_err());
         assert!(upstream.server.own_host_identity().is_some());
     }
+
+    #[test]
+    fn workspace_save_preserves_existing_agy_presets_in_snapshot_and_reload_broadcast() {
+        let host = TestHost::new();
+        let initial = json!({
+            "workspaces": [{ "id": "ws-1", "name": "Repo", "folderPath": "/repo" }],
+            "activeWorkspaceId": "ws-1",
+            "terminals": [
+                { "id": "t-agy", "workspaceId": "ws-1", "agentPreset": "agy-agent", "title": "Antigravity" },
+                { "id": "t-agy-wt", "workspaceId": "ws-1", "agentPreset": "agy-agent-worktree", "title": "Antigravity Worktree" },
+                { "id": "t-explicit-none", "workspaceId": "ws-1", "agentPreset": "claude-code", "title": "Claude Code" }
+            ],
+            "activeTerminalId": "t-agy"
+        });
+        assert!(profile_cmd::profile_save_workspace_for_remote(
+            &host.ctx,
+            "default",
+            &initial.to_string(),
+        ));
+
+        let (tx, rx) = mpsc::sync_channel(16);
+        {
+            let guard = host.server.inner.lock().unwrap();
+            let running = guard.as_ref().unwrap();
+            running.clients.lock().unwrap().push(RemoteClientRecord {
+                contexts: Arc::new(ProfileContexts::default()),
+                id: "observer-client".to_string(),
+                info: RemoteClientInfo {
+                    label: "legacy-client".to_string(),
+                    window_id: None,
+                    client_info: None,
+                    connected_at: 0,
+                    protocol: REMOTE_PROTOCOL_V2.to_string(),
+                    compression: "none".to_string(),
+                },
+                tx,
+                close: Arc::new(AtomicBool::new(false)),
+            });
+        }
+
+        let incoming = json!({
+            "workspaces": [{ "id": "ws-1", "name": "Repo", "folderPath": "/repo" }],
+            "activeWorkspaceId": "ws-1",
+            "terminals": [
+                { "id": "t-agy", "workspaceId": "ws-1", "title": "Terminal" },
+                { "id": "t-agy-wt", "workspaceId": "ws-1", "agentPreset": "", "title": "Terminal" },
+                { "id": "t-explicit-none", "workspaceId": "ws-1", "agentPreset": "none", "title": "Terminal" },
+                { "id": "t-new", "workspaceId": "ws-1", "title": "New Terminal" }
+            ],
+            "activeTerminalId": "t-agy"
+        });
+
+        let save_result = invoke_rust_for_remote(
+            &host.ctx,
+            "workspace:save",
+            &json!({ "profileId": "default", "data": incoming.to_string() }),
+        )
+        .expect("workspace:save handled")
+        .expect("workspace:save ok");
+        assert_eq!(save_result, json!(true));
+
+        let persisted_raw =
+            profile_cmd::profile_workspace_json_for_remote(&host.ctx, "default").unwrap();
+        let persisted: Value = serde_json::from_str(&persisted_raw).unwrap();
+        assert_eq!(persisted["terminals"][0]["agentPreset"], "agy-agent");
+        assert_eq!(
+            persisted["terminals"][1]["agentPreset"],
+            "agy-agent-worktree"
+        );
+        assert_eq!(persisted["terminals"][2]["agentPreset"], "none");
+        assert!(persisted["terminals"][3].get("agentPreset").is_none());
+
+        let reload_frame = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(2)).ok())
+            .find(|frame| frame["channel"] == "workspace:reload")
+            .expect("workspace:reload event broadcasted");
+        let broadcast_raw = reload_frame["params"]["data"].as_str().unwrap();
+        let broadcast: Value = serde_json::from_str(broadcast_raw).unwrap();
+        assert_eq!(broadcast["terminals"][0]["agentPreset"], "agy-agent");
+        assert_eq!(
+            broadcast["terminals"][1]["agentPreset"],
+            "agy-agent-worktree"
+        );
+        assert_eq!(broadcast["terminals"][2]["agentPreset"], "none");
+        assert!(broadcast["terminals"][3].get("agentPreset").is_none());
+    }
 }
 
 fn parse_client_info(value: &Value) -> Option<RemoteClientDeviceInfo> {
@@ -2795,6 +2880,28 @@ fn is_agy_for_remote(ctx: &HostContext, params: &Value) -> bool {
         .is_some_and(|session_id| claude_cmd::is_agy_session(ctx, session_id))
 }
 
+fn preserve_workspace_save_agent_presets(
+    existing_json: Option<&str>,
+    incoming_data: String,
+) -> String {
+    let Some(existing_json) = existing_json else {
+        return incoming_data;
+    };
+    let Ok(existing_val) = serde_json::from_str::<Value>(existing_json) else {
+        return incoming_data;
+    };
+    let Ok(mut incoming_val) = serde_json::from_str::<Value>(&incoming_data) else {
+        return incoming_data;
+    };
+    if !bat_app_storage::window_snapshot::preserve_terminal_agent_presets(
+        &existing_val,
+        &mut incoming_val,
+    ) {
+        return incoming_data;
+    }
+    serde_json::to_string(&incoming_val).unwrap_or(incoming_data)
+}
+
 fn invoke_rust_for_remote(
     ctx: &HostContext,
     channel: &str,
@@ -3487,17 +3594,25 @@ fn invoke_rust_for_remote(
                 #[cfg(not(feature = "desktop"))]
                 let window_id: Option<String> = None;
                 #[cfg(feature = "desktop")]
-                let saved = if let Some(window_id) = window_id.as_deref() {
-                    window_registry::save_workspace_json(app, window_id, &data)
-                } else if let Some(target) =
-                    window_registry::latest_profile_window_id(app, &profile_id)
-                {
+                let target_window_id = window_id
+                    .clone()
+                    .or_else(|| window_registry::latest_profile_window_id(app, &profile_id));
+                #[cfg(feature = "desktop")]
+                let existing_json = target_window_id
+                    .as_deref()
+                    .and_then(|id| window_registry::workspace_json(app, id))
+                    .or_else(|| profile_cmd::profile_workspace_json_for_remote(&ctx, &profile_id));
+                #[cfg(not(feature = "desktop"))]
+                let existing_json = profile_cmd::profile_workspace_json_for_remote(&ctx, &profile_id);
+                let data = preserve_workspace_save_agent_presets(existing_json.as_deref(), data);
+                #[cfg(feature = "desktop")]
+                let saved = if let Some(target) = target_window_id.as_deref() {
                     // workspace:load serves this profile from its live window, so
                     // a profile-targeted save must update that same window or the
                     // live snapshot would shadow it on the next load (a session the
                     // client just added would vanish). Fall back to the persisted
                     // profile snapshot only when no live window exists.
-                    window_registry::save_workspace_json(app, &target, &data)
+                    window_registry::save_workspace_json(app, target, &data)
                 } else {
                     profile_cmd::profile_save_workspace_for_remote(&ctx, &profile_id, &data)
                 };
@@ -4617,6 +4732,49 @@ mod tests {
         assert!(remote_invoke_timeout("claude:reset-session") >= Duration::from_secs(60));
         assert!(remote_invoke_timeout("claude:wake-session") >= Duration::from_secs(60));
         assert_eq!(remote_invoke_timeout("claude:get-account-info"), INVOKE_TIMEOUT);
+    }
+
+    #[test]
+    fn workspace_save_preset_preservation_retains_existing_agy_presets_and_allows_explicit_changes() {
+        let existing = json!({
+            "workspaces": [{ "id": "ws-1" }],
+            "terminals": [
+                { "id": "t-agy", "agentPreset": "agy-agent" },
+                { "id": "t-agy-wt", "agentPreset": "agy-agent-worktree" },
+                { "id": "t-claude", "agentPreset": "claude-code" }
+            ]
+        })
+        .to_string();
+        let incoming = json!({
+            "workspaces": [{ "id": "ws-1" }],
+            "terminals": [
+                { "id": "t-agy" },
+                { "id": "t-agy-wt", "agentPreset": Value::Null },
+                { "id": "t-claude", "agentPreset": "none" },
+                { "id": "t-new" }
+            ]
+        })
+        .to_string();
+
+        let protected = preserve_workspace_save_agent_presets(Some(&existing), incoming.clone());
+        let parsed: Value = serde_json::from_str(&protected).unwrap();
+        assert_eq!(parsed["terminals"][0]["agentPreset"], "agy-agent");
+        assert_eq!(parsed["terminals"][1]["agentPreset"], "agy-agent-worktree");
+        assert_eq!(parsed["terminals"][2]["agentPreset"], "none");
+        assert!(parsed["terminals"][3].get("agentPreset").is_none());
+
+        assert_eq!(
+            preserve_workspace_save_agent_presets(None, incoming.clone()),
+            incoming
+        );
+        assert_eq!(
+            preserve_workspace_save_agent_presets(Some("not-json"), incoming.clone()),
+            incoming
+        );
+        assert_eq!(
+            preserve_workspace_save_agent_presets(Some(&existing), "not-json".to_string()),
+            "not-json"
+        );
     }
 
     #[test]

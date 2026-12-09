@@ -5,6 +5,7 @@ import { TerminalPanel } from './TerminalPanel'
 import { ActivityIndicator } from './ActivityIndicator'
 import { PromptBox } from './PromptBox'
 import { getAgentPreset } from '../types/agent-presets'
+import { isSdkPanelKind, resolvePanelKind } from '../utils/agent-panel-kind'
 import { workspaceStore } from '../stores/workspace-store'
 import { WorktreeMergedChip } from './WorktreeMergedChip'
 
@@ -31,12 +32,11 @@ interface MainPanelProps {
 export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, onRestart, onSwitchApiVersion, workspaceId, isRemoteConnected = false, onRequestLogin }: Readonly<MainPanelProps>) {
   const isWorker = !!terminal.procfilePath
   const isAgent = terminal.agentPreset && terminal.agentPreset !== 'none'
-  const isClaudeChannelAgent = terminal.agentPreset === 'claude-channel'
-  const isClaudeCliAgent = terminal.agentPreset === 'claude-cli-agent'
-  const isSdkManaged = terminal.agentPreset === 'claude-code' || terminal.agentPreset === 'claude-code-v2' || terminal.agentPreset === 'claude-code-worktree' || terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'codex-fugu' || terminal.agentPreset === 'agy-agent' || terminal.agentPreset === 'agy-agent-worktree'
-  const isClaudeCli = terminal.agentPreset === 'claude-cli' || terminal.agentPreset === 'claude-cli-worktree'
-  const isCodexAgent = terminal.agentPreset === 'codex-agent' || terminal.agentPreset === 'codex-agent-worktree' || terminal.agentPreset === 'codex-fugu'
-  const isAgyAgent = terminal.agentPreset === 'agy-agent' || terminal.agentPreset === 'agy-agent-worktree'
+  const isClaudeChannelAgent = !isWorker && terminal.agentPreset === 'claude-channel'
+  const isClaudeCliAgent = !isWorker && terminal.agentPreset === 'claude-cli-agent'
+  const panelKind = resolvePanelKind(terminal)
+  const isUnsupported = !isWorker && panelKind === 'unsupported'
+  const isSdkManaged = !isWorker && isSdkPanelKind(panelKind)
   const isClaudeCode = isSdkManaged
   const hasRuntimeError = !!terminal.runtimeError
   const agentConfig = isAgent ? getAgentPreset(terminal.agentPreset!) : null
@@ -161,13 +161,15 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
             </button>
           )}
           {/* V1/V2 switch buttons hidden — logic preserved in WorkspaceView.handleSwitchApiVersion */}
-          <button
-            className="action-btn"
-            onClick={() => onRestart(terminal.id)}
-            title={t('terminal.restartTerminal')}
-          >
-            ⟳
-          </button>
+          {!isUnsupported && (
+            <button
+              className="action-btn"
+              onClick={() => onRestart(terminal.id)}
+              title={t('terminal.restartTerminal')}
+            >
+              ⟳
+            </button>
+          )}
           <button
             className="action-btn danger"
             onClick={() => onClose(terminal.id)}
@@ -178,7 +180,18 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
         </div>
       </div>
       <div className="main-panel-content">
-        {hasRuntimeError ? (
+        {isUnsupported ? (
+          <div className="terminal-runtime-error-panel" data-panel-kind="unsupported">
+            <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+              {t('terminal.unsupportedPresetNotice')}
+            </div>
+            {terminal.unsupportedAgentPreset && (
+              <div className="terminal-runtime-error-message">
+                {t('terminal.unsupportedPresetDetail', { preset: terminal.unsupportedAgentPreset })}
+              </div>
+            )}
+          </div>
+        ) : hasRuntimeError ? (
           <div className="terminal-runtime-error-panel">
             <div className="terminal-runtime-error-title">Terminal failed to start</div>
             <div className="terminal-runtime-error-message">{terminal.runtimeError}</div>
@@ -220,9 +233,9 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
               showThinkingMsg={showThinkingMsg}
             />
           </Suspense>
-        ) : isClaudeCode ? (
+        ) : isSdkManaged ? (
           <Suspense fallback={<div className="loading-panel" />}>
-            {isCodexAgent ? (
+            {panelKind === 'codex' ? (
               <CodexAgentPanel
                 sessionId={terminal.id}
                 cwd={terminal.cwd}
@@ -236,7 +249,7 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
                 isRemoteConnected={isRemoteConnected}
                 onRequestLogin={onRequestLogin}
               />
-            ) : isAgyAgent ? (
+            ) : panelKind === 'agy' ? (
               <AgyAgentPanel
                 sessionId={terminal.id}
                 cwd={terminal.cwd}
@@ -266,7 +279,7 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
               />
             )}
           </Suspense>
-        ) : isClaudeCli ? (
+        ) : panelKind === 'claude-cli' ? (
           <Suspense fallback={<div className="loading-panel" />}>
             <ClaudeCliPanel
               terminal={terminal}
@@ -285,7 +298,7 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
           />
         )}
       </div>
-      {!isClaudeCode && !isClaudeChannelAgent && !isClaudeCliAgent && showPromptBox && (
+      {!isUnsupported && !isClaudeCode && !isClaudeChannelAgent && !isClaudeCliAgent && showPromptBox && (
         <PromptBox terminalId={terminal.id} />
       )}
     </div>
