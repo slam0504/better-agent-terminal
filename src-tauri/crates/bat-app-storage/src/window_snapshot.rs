@@ -118,6 +118,103 @@ pub fn apply_terminal_runtime_meta(terminals: &mut Value, session_id: &str, meta
     changed
 }
 
+fn collect_presets_from_terminals(terminals: &[Value], presets: &mut HashMap<String, String>) {
+    for terminal in terminals {
+        let Some(id) = terminal
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+        else {
+            continue;
+        };
+        let Some(preset) = terminal
+            .get("agentPreset")
+            .and_then(Value::as_str)
+            .filter(|preset| !preset.trim().is_empty())
+        else {
+            continue;
+        };
+        presets.insert(id.to_string(), preset.to_string());
+    }
+}
+
+fn collect_terminal_agent_presets(value: &Value, presets: &mut HashMap<String, String>) {
+    let Some(obj) = value.as_object() else {
+        return;
+    };
+    if let Some(terminals) = obj.get("terminals").and_then(Value::as_array) {
+        collect_presets_from_terminals(terminals, presets);
+    }
+    if let Some(workspaces) = obj.get("workspaces").and_then(Value::as_array) {
+        for workspace in workspaces {
+            if let Some(terminals) = workspace.get("terminals").and_then(Value::as_array) {
+                collect_presets_from_terminals(terminals, presets);
+            }
+        }
+    }
+}
+
+fn restore_presets_in_terminals(
+    terminals: &mut [Value],
+    existing_presets: &HashMap<String, String>,
+) -> bool {
+    let mut restored = false;
+    for terminal in terminals {
+        let Some(terminal) = terminal.as_object_mut() else {
+            continue;
+        };
+        let Some(id) = terminal
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+        else {
+            continue;
+        };
+        let Some(existing_preset) = existing_presets.get(id) else {
+            continue;
+        };
+        let should_restore = match terminal.get("agentPreset") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(s)) => s.trim().is_empty(),
+            Some(_) => false,
+        };
+        if should_restore {
+            terminal.insert("agentPreset".into(), Value::String(existing_preset.clone()));
+            restored = true;
+        }
+    }
+    restored
+}
+
+/// Preserve host-owned non-empty `agentPreset` values when a client save omits
+/// or blanks them (for example a legacy remote client dropping `agy-agent`).
+/// Explicit non-empty values such as `"none"` or `"claude-code"` are kept.
+pub fn preserve_terminal_agent_presets(existing: &Value, incoming: &mut Value) -> bool {
+    let mut existing_presets = HashMap::new();
+    collect_terminal_agent_presets(existing, &mut existing_presets);
+    if existing_presets.is_empty() {
+        return false;
+    }
+    let Some(obj) = incoming.as_object_mut() else {
+        return false;
+    };
+    let mut restored = false;
+    if let Some(terminals) = obj.get_mut("terminals").and_then(Value::as_array_mut) {
+        restored |= restore_presets_in_terminals(terminals, &existing_presets);
+    }
+    if let Some(workspaces) = obj.get_mut("workspaces").and_then(Value::as_array_mut) {
+        for workspace in workspaces {
+            if let Some(terminals) = workspace
+                .get_mut("terminals")
+                .and_then(Value::as_array_mut)
+            {
+                restored |= restore_presets_in_terminals(terminals, &existing_presets);
+            }
+        }
+    }
+    restored
+}
+
 pub fn value_array_len(value: &Value) -> usize {
     value.as_array().map_or(0, Vec::len)
 }
@@ -1454,5 +1551,184 @@ mod tests {
         assert_eq!(target.snapshot.active_workspace_id.as_deref(), Some("w1"));
         assert_eq!(target.snapshot.active_terminal_id.as_deref(), Some("t1"));
         assert_eq!(target.snapshot.terminals.as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn preserve_terminal_agent_presets_restores_missing_agy_presets_from_legacy_client() {
+        let existing = json!({
+            "workspaces": [{ "id": "ws1", "name": "Repo" }],
+            "terminals": [
+                { "id": "t-agy", "workspaceId": "ws1", "agentPreset": "agy-agent", "title": "Antigravity" },
+                { "id": "t-agy-wt", "workspaceId": "ws1", "agentPreset": "agy-agent-worktree", "title": "Antigravity WT" }
+            ]
+        });
+        let mut incoming = json!({
+            "workspaces": [{ "id": "ws1", "name": "Repo" }],
+            "terminals": [
+                { "id": "t-agy", "workspaceId": "ws1", "title": "Terminal" },
+                { "id": "t-agy-wt", "workspaceId": "ws1", "title": "Terminal" }
+            ]
+        });
+
+        assert!(preserve_terminal_agent_presets(&existing, &mut incoming));
+        assert_eq!(incoming["terminals"][0]["agentPreset"], "agy-agent");
+        assert_eq!(incoming["terminals"][1]["agentPreset"], "agy-agent-worktree");
+    }
+
+    #[test]
+    fn preserve_terminal_agent_presets_restores_null_empty_and_whitespace_values() {
+        let existing = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [
+                { "id": "t-null", "agentPreset": "agy-agent" },
+                { "id": "t-empty", "agentPreset": "agy-agent-worktree" },
+                { "id": "t-blank", "agentPreset": "claude-code" }
+            ]
+        });
+        let mut incoming = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [
+                { "id": "t-null", "agentPreset": Value::Null },
+                { "id": "t-empty", "agentPreset": "" },
+                { "id": "t-blank", "agentPreset": "   \t " }
+            ]
+        });
+
+        assert!(preserve_terminal_agent_presets(&existing, &mut incoming));
+        assert_eq!(incoming["terminals"][0]["agentPreset"], "agy-agent");
+        assert_eq!(incoming["terminals"][1]["agentPreset"], "agy-agent-worktree");
+        assert_eq!(incoming["terminals"][2]["agentPreset"], "claude-code");
+    }
+
+    #[test]
+    fn preserve_terminal_agent_presets_leaves_newly_added_terminals_untouched() {
+        let existing = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [
+                { "id": "t-existing", "agentPreset": "agy-agent" }
+            ]
+        });
+        let mut incoming = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [
+                { "id": "t-existing", "agentPreset": "agy-agent" },
+                { "id": "t-new-plain" },
+                { "id": "t-new-null", "agentPreset": Value::Null },
+                { "id": "t-new-codex", "agentPreset": "codex-agent" }
+            ]
+        });
+        let expected = incoming.clone();
+
+        assert!(!preserve_terminal_agent_presets(&existing, &mut incoming));
+        assert_eq!(incoming, expected);
+    }
+
+    #[test]
+    fn preserve_terminal_agent_presets_allows_explicit_none_or_other_non_empty_preset() {
+        let existing = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [
+                { "id": "t-to-none", "agentPreset": "agy-agent" },
+                { "id": "t-to-claude", "agentPreset": "agy-agent-worktree" }
+            ]
+        });
+        let mut incoming = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [
+                { "id": "t-to-none", "agentPreset": "none" },
+                { "id": "t-to-claude", "agentPreset": "claude-code" }
+            ]
+        });
+        let expected = incoming.clone();
+
+        assert!(!preserve_terminal_agent_presets(&existing, &mut incoming));
+        assert_eq!(incoming, expected);
+    }
+
+    #[test]
+    fn preserve_terminal_agent_presets_noops_when_existing_has_no_matching_presets() {
+        let mut incoming = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [{ "id": "t1" }]
+        });
+        let expected = incoming.clone();
+
+        assert!(!preserve_terminal_agent_presets(&json!({}), &mut incoming));
+        assert!(!preserve_terminal_agent_presets(
+            &json!({ "workspaces": [], "terminals": [] }),
+            &mut incoming
+        ));
+        assert!(!preserve_terminal_agent_presets(
+            &json!({ "terminals": [{ "id": "t1", "agentPreset": "" }, { "id": "   ", "agentPreset": "agy-agent" }] }),
+            &mut incoming
+        ));
+        assert_eq!(incoming, expected);
+    }
+
+    #[test]
+    fn preserve_terminal_agent_presets_handles_non_array_and_unexpected_shapes_without_panicking() {
+        let existing_good = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [{ "id": "t1", "agentPreset": "agy-agent" }]
+        });
+
+        for mut bad_incoming in [
+            json!({ "workspaces": "bad", "terminals": 123 }),
+            json!({ "terminals": ["not-an-object", 42, { "id": "", "agentPreset": null }] }),
+            Value::Null,
+            json!("string-payload"),
+            json!([]),
+        ] {
+            let expected = bad_incoming.clone();
+            assert!(!preserve_terminal_agent_presets(
+                &existing_good,
+                &mut bad_incoming
+            ));
+            assert_eq!(bad_incoming, expected);
+        }
+
+        let mut incoming_valid = json!({
+            "workspaces": [{ "id": "ws1" }],
+            "terminals": [{ "id": "t1" }]
+        });
+        let expected_valid = incoming_valid.clone();
+        for bad_existing in [
+            json!({ "workspaces": "bad", "terminals": 123 }),
+            json!({ "terminals": [123, { "id": "t1", "agentPreset": 999 }] }),
+            Value::Null,
+            json!([]),
+        ] {
+            assert!(!preserve_terminal_agent_presets(
+                &bad_existing,
+                &mut incoming_valid
+            ));
+            assert_eq!(incoming_valid, expected_valid);
+        }
+    }
+
+    #[test]
+    fn preserve_terminal_agent_presets_also_supports_nested_workspace_terminals() {
+        let existing = json!({
+            "workspaces": [{
+                "id": "ws1",
+                "terminals": [
+                    { "id": "nested-agy", "agentPreset": "agy-agent" }
+                ]
+            }]
+        });
+        let mut incoming = json!({
+            "workspaces": [{
+                "id": "ws1",
+                "terminals": [
+                    { "id": "nested-agy" }
+                ]
+            }]
+        });
+
+        assert!(preserve_terminal_agent_presets(&existing, &mut incoming));
+        assert_eq!(
+            incoming["workspaces"][0]["terminals"][0]["agentPreset"],
+            "agy-agent"
+        );
     }
 }

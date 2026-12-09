@@ -420,7 +420,9 @@
     "useDesktopLayout": "使用桌面布局",
     "useMobileLayout": "使用手机布局",
     "expandSessions": "展开会话",
-    "collapsePanel": "收起面板"
+    "collapsePanel": "收起面板",
+    "unsupportedPresetNotice": "此标签页由较新版 Host 创建，请升级 BAT",
+    "unsupportedPresetDetail": "不支持的 Agent 类型：{{preset}}"
   },
   "dialogs": {
     "remoteUploadTitle": "上传到远程主机？",
