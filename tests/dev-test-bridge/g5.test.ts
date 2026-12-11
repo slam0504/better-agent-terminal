@@ -927,4 +927,35 @@ describe('M6 G5 dev-test-targets', () => {
       `Every [data-testid="..."] in dev-test-targets.ts must exist in component TSX files; missing: ${missingInComponents.join(', ')}`,
     )
   })
+
+  it('supports stable milestones contract aliases settings_open and settings_remote_access_*', async () => {
+    const { doc, root } = createStubDocument()
+    let settingsClicked = 0
+    const settingsBtn = new StubElement('button', { 'data-testid': 'sidebar-settings' })
+    settingsBtn.addEventListener('click', () => {
+      settingsClicked += 1
+    })
+    const remotePort = new StubHTMLInputElement({ 'data-testid': 'settings-remote-port' })
+    remotePort.value = '19886'
+    const remoteToken = new StubHTMLInputElement({ 'data-testid': 'settings-token-field' })
+    remoteToken.value = 'super-secret-token'
+    root.appendChild(settingsBtn)
+    root.appendChild(remotePort)
+    root.appendChild(remoteToken)
+
+    const { bridge, reports } = createTestBridge(doc)
+
+    await bridge.handleRequest({ id: 'alias-1', op: 'click', args: { target: 'settings_open' } })
+    await bridge.handleRequest({ id: 'alias-2', op: 'get-value', args: { target: 'settings_remote_access_port' } })
+    await bridge.handleRequest({ id: 'alias-3', op: 'get-value', args: { target: 'settings_remote_access_token' } })
+
+    assert.equal(settingsClicked, 1)
+    assert.equal(reports[0]?.ok, true)
+    assert.equal(reports[1]?.ok, true)
+    assert.equal(reports[1]?.payload.value, '19886')
+    assert.equal(reports[1]?.payload.redacted, false)
+    assert.equal(reports[2]?.ok, true)
+    assert.equal(reports[2]?.payload.redacted, true)
+    assert.equal(reports[2]?.payload.value, '***')
+  })
 })
