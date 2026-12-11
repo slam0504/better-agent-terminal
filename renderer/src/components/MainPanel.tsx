@@ -163,6 +163,7 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
           {/* V1/V2 switch buttons hidden — logic preserved in WorkspaceView.handleSwitchApiVersion */}
           <button
             className="action-btn"
+            data-testid="terminal-restart"
             onClick={() => onRestart(terminal.id)}
             title={t('terminal.restartTerminal')}
           >
