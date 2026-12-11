@@ -15,12 +15,13 @@ pub mod routes;
 pub mod server;
 
 use crate::app_data;
+use crate::host_context::HostContext;
 use crate::log_file::append_line_blocking;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 pub struct DevTestChannelState {
     bridge: Arc<bridge::DevTestBridge>,
@@ -162,16 +163,20 @@ pub fn start(app: &tauri::AppHandle) {
     };
     let state = app.state::<DevTestChannelState>();
 
-    let app_for_emit = app.clone();
+    let host_ctx = HostContext::from_app(app.clone());
+    let host_for_emit = host_ctx.clone();
     state.bridge().set_emitter(Arc::new(move |event, payload| {
-        app_for_emit
-            .emit_to("main", event, payload.clone())
-            .map_err(|err| err.to_string())
+        if host_for_emit.app().get_webview_window("main").is_none() {
+            return Err("target window 'main' not found".to_string());
+        }
+        host_for_emit.emit_to("main", event, payload.clone());
+        Ok(())
     }));
 
-    let app_for_windows = app.clone();
+    let host_for_windows = host_ctx.clone();
     let windows_provider: routes::WindowStatusProvider = Arc::new(move || {
-        let mut windows: Vec<routes::WindowStatus> = app_for_windows
+        let mut windows: Vec<routes::WindowStatus> = host_for_windows
+            .app()
             .webview_windows()
             .into_iter()
             .map(|(label, window)| routes::WindowStatus {
@@ -201,10 +206,10 @@ pub fn start(app: &tauri::AppHandle) {
         });
 
     if started_port.is_some() {
-        let app_for_signal = app.clone();
+        let host_for_signal = host_ctx;
         let bridge_for_signal = state.bridge();
         let signal_payload = serde_json::json!({ "version": "1" });
-        let _ = app_for_signal.emit_to("main", bridge::EVENT_BRIDGE_START, signal_payload.clone());
+        host_for_signal.emit_to("main", bridge::EVENT_BRIDGE_START, signal_payload.clone());
         let _ = std::thread::Builder::new()
             .name("dev-test-bridge-signal".into())
             .spawn(move || {
@@ -216,7 +221,7 @@ pub fn start(app: &tauri::AppHandle) {
                     if bridge_for_signal.is_ready() {
                         break;
                     }
-                    let _ = app_for_signal.emit_to(
+                    host_for_signal.emit_to(
                         "main",
                         bridge::EVENT_BRIDGE_START,
                         signal_payload.clone(),

@@ -535,4 +535,119 @@ mod tests {
 
         handle.shutdown();
     }
+
+    #[test]
+    fn routes_forward_exact_args_and_map_emit_and_frontend_errors() {
+        let seen_calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_for_emit = Arc::clone(&seen_calls);
+        let bridge = Arc::new(DevTestBridge::new());
+        let bridge_reply = Arc::clone(&bridge);
+        bridge.set_emitter(Arc::new(move |_event, payload| {
+            let id = payload["id"].as_str().unwrap().to_string();
+            let op = payload["op"].as_str().unwrap().to_string();
+            let args = payload["args"].clone();
+            seen_for_emit.lock().unwrap().push((op.clone(), args.clone()));
+            let b = Arc::clone(&bridge_reply);
+            thread::spawn(move || {
+                if args.get("target").and_then(Value::as_str) == Some("unknown_target") {
+                    b.report(
+                        &id,
+                        false,
+                        serde_json::json!({ "ok": false, "error": "unknown_target" }),
+                    );
+                } else if args.get("target").and_then(Value::as_str) == Some("failing_target") {
+                    b.report(
+                        &id,
+                        false,
+                        serde_json::json!({ "ok": false, "error": "handler_threw" }),
+                    );
+                } else {
+                    b.report(&id, true, serde_json::json!({ "ok": true }));
+                }
+            });
+            Ok(())
+        }));
+        bridge.set_ready(true);
+
+        let (handle, token) = start_test_server(bridge, Duration::from_secs(1), None);
+        let port = handle.port();
+
+        let (status, _) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/query",
+            Some(r#"{"selector":"[data-testid='profiles-url-input']"}"#),
+        );
+        assert_eq!(status, 200);
+
+        let (status, _) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/set-value",
+            Some(r#"{"target":"claude-input","value":"exact-payload"}"#),
+        );
+        assert_eq!(status, 200);
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"target":"unknown_target"}"#),
+        );
+        assert_eq!(status, 400);
+        assert_eq!(body["ok"], serde_json::json!(false));
+        assert_eq!(body["error"], serde_json::json!("unknown_target"));
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"target":"failing_target"}"#),
+        );
+        assert_eq!(status, 502);
+        assert_eq!(body["ok"], serde_json::json!(false));
+        assert_eq!(body["error"], serde_json::json!("handler_threw"));
+
+        let calls = seen_calls.lock().unwrap();
+        assert_eq!(
+            calls[0],
+            (
+                "query".to_string(),
+                serde_json::json!({ "selector": "[data-testid='profiles-url-input']" })
+            )
+        );
+        assert_eq!(
+            calls[1],
+            (
+                "set-value".to_string(),
+                serde_json::json!({ "target": "claude-input", "value": "exact-payload" })
+            )
+        );
+        handle.shutdown();
+
+        // Emit failure path must return 503 with emit error details.
+        let failing_bridge = Arc::new(DevTestBridge::with_emitter(Arc::new(|_, _| {
+            Err("target window 'main' not found".to_string())
+        })));
+        failing_bridge.set_ready(true);
+        let (handle2, token2) = start_test_server(failing_bridge, Duration::from_secs(1), None);
+        let (status, body) = send_http(
+            handle2.port(),
+            &token2,
+            "POST",
+            "/v1/click",
+            Some(r#"{"target":"claude-send"}"#),
+        );
+        assert_eq!(status, 502);
+        assert_eq!(body["error"], serde_json::json!("bridge_emit_failed"));
+        assert_eq!(
+            body["message"],
+            serde_json::json!("target window 'main' not found")
+        );
+        handle2.shutdown();
+    }
 }
