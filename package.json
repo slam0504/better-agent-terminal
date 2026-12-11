@@ -66,6 +66,7 @@
     "test:host-claude-coverage": "tsx tests/host-claude-coverage.test.ts",
     "test:fast-mode": "tsx tests/fast-mode-ui.test.ts && tsx tests/fast-mode-command.test.ts && node node-sidecar/tests/fast-mode.test.mjs",
     "test:host-api": "tsx tests/host-api.test.ts",
+    "test:dev-test-bridge": "node --import tsx --test tests/dev-test-bridge/*.test.ts",
     "test:tauri-launch": "tsx tests/tauri-launch.test.ts",
     "test:tauri-dynamic-window-smoke": "tsx tests/tauri-dynamic-window-smoke.test.ts",
     "test:tauri-window-reopen-smoke": "tsx tests/tauri-window-reopen-smoke.test.ts",
