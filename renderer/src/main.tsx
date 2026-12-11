@@ -121,6 +121,13 @@ if (getHostKind() === 'tauri') {
       dlog(`[window-smoke:${token}] renderer-new-window id=${id}`)
     }))
     .catch((err) => dlog(`[window-smoke] listener failed: ${String((err as { message?: unknown })?.message ?? err)}`))
+
+  void import('@tauri-apps/api/event')
+    .then(({ listen }) => listen('bat:dev-test-bridge-start', async () => {
+      const { initDevTestBridge } = await import('./dev-test-bridge')
+      await initDevTestBridge()
+    }))
+    .catch((err) => dlog(`[dev-test-bridge] start listener failed: ${String((err as { message?: unknown })?.message ?? err)}`))
 }
 
 // Surface unhandled rejections with their actual contents. Tauri invoke

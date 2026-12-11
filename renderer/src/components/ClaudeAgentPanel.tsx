@@ -6189,6 +6189,7 @@ const ClaudeAgentPanelContent = memo(function ClaudeAgentPanelContent({ sessionI
         <textarea
           ref={textareaRef}
           className="claude-input"
+          data-testid="claude-input"
           defaultValue=""
           onInput={handleInputChange}
           onKeyDown={handleKeyDown}
@@ -6249,6 +6250,7 @@ const ClaudeAgentPanelContent = memo(function ClaudeAgentPanelContent({ sessionI
           <div className="claude-input-controls">
             {(isCodexSession || !isV2Session) && (
               <button type="button" className="claude-status-btn claude-session-reload"
+                data-testid="claude-reload"
                 disabled={reloadPending || sessionMeta?.runtimeStatus === 'reloading'}
                 title="Stop the current agent and restart with fresh MCP settings; preserve the conversation (/bat-reload)"
                 onClick={() => void reloadSession()}>
@@ -6358,6 +6360,7 @@ const ClaudeAgentPanelContent = memo(function ClaudeAgentPanelContent({ sessionI
             {isStreaming ? (
               <button
                 className="claude-send-btn claude-stop-btn"
+                data-testid="claude-stop"
                 onClick={handleStop}
                 title={t('claude.stopEsc')}
               >
@@ -6366,6 +6369,7 @@ const ClaudeAgentPanelContent = memo(function ClaudeAgentPanelContent({ sessionI
             ) : (
               <button
                 className="claude-send-btn"
+                data-testid="claude-send"
                 onClick={handleSend}
                 disabled={false}
                 title={t('claude.sendMessage')}

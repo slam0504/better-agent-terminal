@@ -415,20 +415,20 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
 
   return (
     <div className="settings-overlay" onClick={onClose}>
-      <div className="settings-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: 520 }}>
+      <div className="settings-panel" data-testid="profile-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: 520 }}>
         <div className="settings-header">
           <h2>{t('profiles.title')}</h2>
-          <button className="settings-close" onClick={onClose}>&times;</button>
+          <button className="settings-close" data-testid="panel-close" onClick={onClose}>&times;</button>
         </div>
         <div className="settings-body" style={{ padding: '16px' }}>
           <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-            <button className="profile-action-btn" onClick={handleSaveCurrent} title={t('profiles.saveCurrent')}>
+            <button className="profile-action-btn" data-testid="profiles-save-current" onClick={handleSaveCurrent} title={t('profiles.saveCurrent')}>
               {t('profiles.saveCurrent')}
             </button>
-            <button className="profile-action-btn" onClick={() => { setCreating('local'); setNewName('') }}>
+            <button className="profile-action-btn" data-testid="profiles-add-local" onClick={() => { setCreating('local'); setNewName('') }}>
               {t('profiles.addLocal')}
             </button>
-            <button className="profile-action-btn" onClick={() => { setCreating('remote'); setNewName('') }}>
+            <button className="profile-action-btn" data-testid="profiles-add-remote" onClick={() => { setCreating('remote'); setNewName('') }}>
               {t('profiles.addRemote')}
             </button>
           </div>
@@ -439,6 +439,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                 ref={createInputRef}
                 type="text"
                 className="profile-name-input"
+                data-testid="profiles-name-input"
                 placeholder={t('profiles.profileNamePlaceholder')}
                 value={newName}
                 onChange={e => setNewName(e.target.value)}
@@ -452,6 +453,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                   <input
                     type="text"
                     className="profile-name-input"
+                    data-testid="profiles-url-input"
                     placeholder={t('profiles.connectionUrlPlaceholder', 'Paste connection URL (wss://host:port?token=…&fp=…)')}
                     onChange={e => {
                       const parsed = parseConnectionUrl(e.target.value)
@@ -470,6 +472,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                     <input
                       type="text"
                       className="profile-name-input"
+                      data-testid="profiles-host-input"
                       placeholder={t('profiles.hostPlaceholder')}
                       value={remoteHost}
                       onChange={e => { setRemoteHost(e.target.value); setRemoteProfiles([]); setSelectedRemoteProfileId('') }}
@@ -478,6 +481,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                     <input
                       type="number"
                       className="profile-name-input"
+                      data-testid="profiles-port-input"
                       placeholder={t('profiles.portPlaceholder')}
                       value={remotePort}
                       onChange={e => { setRemotePort(e.target.value); setRemoteProfiles([]); setSelectedRemoteProfileId('') }}
@@ -486,6 +490,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                     <input
                       type="text"
                       className="profile-name-input"
+                      data-testid="profiles-token-input"
                       placeholder={t('profiles.tokenPlaceholder')}
                       value={remoteToken}
                       onChange={e => { setRemoteToken(e.target.value); setRemoteProfiles([]); setSelectedRemoteProfileId('') }}
@@ -495,6 +500,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                   <input
                     type="text"
                     className="profile-name-input"
+                    data-testid="profiles-fingerprint-input"
                     placeholder={t('profiles.fingerprintPlaceholder', 'Cert fingerprint (SHA-256)')}
                     value={remoteFingerprint}
                     onChange={e => { setRemoteFingerprint(e.target.value); setRemoteProfiles([]); setSelectedRemoteProfileId('') }}
@@ -503,6 +509,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                   <input
                     type="text"
                     className="profile-name-input"
+                    data-testid="profiles-ssh-target-input"
                     placeholder={t('profiles.sshTargetPlaceholder')}
                     title={t('profiles.sshTargetHint')}
                     value={remoteSshTarget}
@@ -512,6 +519,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <button
                       className="profile-action-btn"
+                      data-testid="profiles-fetch"
                       onClick={handleFetchRemoteProfiles}
                       disabled={fetchingRemoteProfiles || !remoteHost.trim() || !remoteToken.trim() || !remoteFingerprint.trim()}
                     >
@@ -524,6 +532,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
                   {remoteProfiles.length > 0 && (
                     <select
                       className="profile-name-input"
+                      data-testid="profiles-remote-select"
                       value={selectedRemoteProfileId}
                       onChange={e => setSelectedRemoteProfileId(e.target.value)}
                       style={{ width: '100%' }}
@@ -540,6 +549,7 @@ export function ProfilePanel({ onClose, onSwitchNewWindow, onProfileRenamed }: P
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   className="profile-action-btn"
+                  data-testid="profiles-create-btn"
                   onClick={handleCreate}
                   disabled={creating === 'remote' && !selectedRemoteProfileId}
                 >
