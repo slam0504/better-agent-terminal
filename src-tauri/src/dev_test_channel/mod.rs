@@ -4,22 +4,26 @@
 //! `desktop` + `dev-test-channel` features).
 //!
 //! M2 provides the compile-time gate and module skeleton; M3 adds the runtime
-//! gate, auth, and loopback listener; M4 adds the request-reply bridge.
+//! gate, auth, and loopback listener; M4 adds the request-reply bridge,
+//! contract routes, and sensitive value redaction.
 
 pub mod auth;
+pub mod bridge;
 pub mod gate;
+pub mod redact;
+pub mod routes;
 pub mod server;
 
 use crate::app_data;
 use crate::log_file::append_line_blocking;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::Manager;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{Emitter, Manager};
 
 pub struct DevTestChannelState {
-    bridge_ready: Arc<AtomicBool>,
+    bridge: Arc<bridge::DevTestBridge>,
     server: Mutex<Option<server::ServerHandle>>,
 }
 
@@ -32,23 +36,27 @@ impl Default for DevTestChannelState {
 impl DevTestChannelState {
     pub fn new() -> Self {
         Self {
-            bridge_ready: Arc::new(AtomicBool::new(false)),
+            bridge: Arc::new(bridge::DevTestBridge::new()),
             server: Mutex::new(None),
         }
     }
 
+    pub fn bridge(&self) -> Arc<bridge::DevTestBridge> {
+        Arc::clone(&self.bridge)
+    }
+
     pub fn bridge_ready_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.bridge_ready)
+        self.bridge.bridge_ready_flag()
     }
 
     #[allow(dead_code)]
     pub fn is_bridge_ready(&self) -> bool {
-        self.bridge_ready.load(Ordering::SeqCst)
+        self.bridge.is_ready()
     }
 
     #[allow(dead_code)]
     pub fn set_bridge_ready(&self, ready: bool) {
-        self.bridge_ready.store(ready, Ordering::SeqCst);
+        self.bridge.set_ready(ready);
     }
 
     pub fn set_server(&self, handle: server::ServerHandle) {
@@ -94,9 +102,10 @@ fn log_channel_message(data_dir: Option<&Path>, message: &str) {
     }
 }
 
-pub(crate) fn start_with_logger<F: FnMut(&str)>(
+pub(crate) fn start_with_logger_and_routes<F: FnMut(&str)>(
     gate_decision: Result<gate::RuntimeGateConfig, gate::GateRejection>,
     state: &DevTestChannelState,
+    route_handler: Option<server::RouteHandler>,
     mut log_fn: F,
 ) -> Option<u16> {
     let config = match gate_decision {
@@ -109,7 +118,8 @@ pub(crate) fn start_with_logger<F: FnMut(&str)>(
     };
 
     let token = auth::generate_token();
-    let server_config = server::ServerConfig::new(token.clone(), state.bridge_ready_flag());
+    let mut server_config = server::ServerConfig::new(token.clone(), state.bridge_ready_flag());
+    server_config.route_handler = route_handler;
 
     let handle = match server::start_server(server_config) {
         Ok(handle) => handle,
@@ -134,6 +144,15 @@ pub(crate) fn start_with_logger<F: FnMut(&str)>(
     Some(port)
 }
 
+#[allow(dead_code)]
+pub(crate) fn start_with_logger<F: FnMut(&str)>(
+    gate_decision: Result<gate::RuntimeGateConfig, gate::GateRejection>,
+    state: &DevTestChannelState,
+    log_fn: F,
+) -> Option<u16> {
+    start_with_logger_and_routes(gate_decision, state, None, log_fn)
+}
+
 /// Runtime entry point invoked from `lib.rs` setup.
 pub fn start(app: &tauri::AppHandle) {
     let gate_decision = gate::evaluate_runtime_gate_with_snapshot();
@@ -142,18 +161,89 @@ pub fn start(app: &tauri::AppHandle) {
         Err(_) => app_data::app_data_dir_opt(app),
     };
     let state = app.state::<DevTestChannelState>();
-    start_with_logger(gate_decision, state.inner(), |msg| {
-        log_channel_message(log_data_dir.as_deref(), msg);
+
+    let app_for_emit = app.clone();
+    state.bridge().set_emitter(Arc::new(move |event, payload| {
+        app_for_emit
+            .emit_to("main", event, payload.clone())
+            .map_err(|err| err.to_string())
+    }));
+
+    let app_for_windows = app.clone();
+    let windows_provider: routes::WindowStatusProvider = Arc::new(move || {
+        let mut windows: Vec<routes::WindowStatus> = app_for_windows
+            .webview_windows()
+            .into_iter()
+            .map(|(label, window)| routes::WindowStatus {
+                label,
+                focused: window.is_focused().unwrap_or(false),
+            })
+            .collect();
+        windows.sort_by(|a, b| a.label.cmp(&b.label));
+        windows
     });
+
+    let log_dir_for_routes = log_data_dir.clone();
+    let route_log_sink: routes::RouteLogSink = Arc::new(move |msg: &str| {
+        log_channel_message(log_dir_for_routes.as_deref(), msg);
+    });
+
+    let route_handler = routes::build_route_handler(routes::RouteContext {
+        bridge: state.bridge(),
+        windows_provider,
+        timeout: bridge::DEFAULT_BRIDGE_TIMEOUT,
+        log_sink: Some(route_log_sink),
+    });
+
+    let started_port =
+        start_with_logger_and_routes(gate_decision, state.inner(), Some(route_handler), |msg| {
+            log_channel_message(log_data_dir.as_deref(), msg);
+        });
+
+    if started_port.is_some() {
+        let app_for_signal = app.clone();
+        let bridge_for_signal = state.bridge();
+        let signal_payload = serde_json::json!({ "version": "1" });
+        let _ = app_for_signal.emit_to("main", bridge::EVENT_BRIDGE_START, signal_payload.clone());
+        let _ = std::thread::Builder::new()
+            .name("dev-test-bridge-signal".into())
+            .spawn(move || {
+                for _ in 0..30 {
+                    if bridge_for_signal.is_ready() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(300));
+                    if bridge_for_signal.is_ready() {
+                        break;
+                    }
+                    let _ = app_for_signal.emit_to(
+                        "main",
+                        bridge::EVENT_BRIDGE_START,
+                        signal_payload.clone(),
+                    );
+                }
+            });
+    }
 }
 
-/// Frontend-to-Rust reply command stub (implemented in M4).
+pub fn handle_report(
+    state: &DevTestChannelState,
+    id: &str,
+    ok: bool,
+    payload: serde_json::Value,
+) -> bool {
+    state.bridge().report(id, ok, payload)
+}
+
+/// Frontend-to-Rust reply command invoked by the renderer dev-test bridge.
 #[tauri::command]
 pub fn dev_test_channel_report(
-    _id: String,
-    _ok: bool,
-    _payload: serde_json::Value,
+    state: tauri::State<'_, DevTestChannelState>,
+    id: String,
+    ok: bool,
+    payload: serde_json::Value,
 ) -> Result<(), String> {
+    handle_report(state.inner(), &id, ok, payload);
     Ok(())
 }
 
@@ -162,14 +252,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn state_and_report_stub_compile_and_succeed() {
-        let _state = DevTestChannelState::new();
-        let result = dev_test_channel_report(
-            "req-skeleton-1".to_string(),
+    fn state_and_handle_report_update_readiness_and_ignore_unknown_ids() {
+        let state = DevTestChannelState::new();
+        assert!(!state.is_bridge_ready());
+
+        assert!(!handle_report(
+            &state,
+            "req-unknown-1",
             true,
             serde_json::json!({ "ok": true }),
-        );
-        assert_eq!(result, Ok(()));
+        ));
+
+        assert!(handle_report(
+            &state,
+            bridge::READY_REPORT_ID,
+            true,
+            serde_json::json!({ "ready": true }),
+        ));
+        assert!(state.is_bridge_ready());
     }
 
     #[test]
