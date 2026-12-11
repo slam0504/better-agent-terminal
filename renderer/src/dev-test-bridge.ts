@@ -21,6 +21,7 @@ export interface BridgeElement {
   disabled?: boolean
   hidden?: boolean
   style?: { display?: string; visibility?: string }
+  parentElement?: BridgeElement | null
   getAttribute(name: string): string | null
   click?: () => void
   dispatchEvent(event: Event): boolean
@@ -147,18 +148,42 @@ function isElementEnabled(el: BridgeElement): boolean {
 }
 
 function isElementVisible(el: BridgeElement, doc: BridgeDocument): boolean {
-  if (el.hidden === true) return false
-  if (el.getAttribute('aria-hidden') === 'true') return false
-  if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return false
   const getComputed = doc.defaultView?.getComputedStyle
-  if (typeof getComputed === 'function') {
-    try {
-      const computed = getComputed(el as unknown as Element)
-      if (computed?.display === 'none' || computed?.visibility === 'hidden') return false
-    } catch {
-      // Non-standard element in test stub; fall back to inline style checks above.
+  const visited = new Set<BridgeElement>()
+  let cur: BridgeElement | null | undefined = el
+
+  while (cur && !visited.has(cur)) {
+    visited.add(cur)
+    if (
+      cur.hidden === true ||
+      cur.getAttribute('hidden') !== null ||
+      cur.getAttribute('aria-hidden') === 'true'
+    ) {
+      return false
     }
+    if (cur.style?.display === 'none' || cur.style?.visibility === 'hidden') {
+      return false
+    }
+    if (typeof getComputed === 'function') {
+      try {
+        const computed = getComputed(cur as unknown as Element)
+        if (computed?.display === 'none' || computed?.visibility === 'hidden') {
+          return false
+        }
+      } catch {
+        // Non-standard element in test stub; fall back to inline style checks above.
+      }
+    }
+    const classTokens = (cur.getAttribute('class') ?? '').trim().split(/\s+/).filter(Boolean)
+    if (classTokens.includes('terminal-wrapper') && classTokens.includes('hidden')) {
+      return false
+    }
+    if (classTokens.includes('workspace-container') && !classTokens.includes('active')) {
+      return false
+    }
+    cur = cur.parentElement
   }
+
   return true
 }
 

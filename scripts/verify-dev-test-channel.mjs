@@ -414,6 +414,207 @@ async function runRealTauriWebviewReactE2E(baseEnv) {
       'get-value response must never contain sensitive plaintext',
     )
 
+    // Close ProfilePanel, create a workspace in posDir, open a Claude Agent tab,
+    // and exercise real ClaudeAgentPanel.tsx onInput -> inputValueRef -> handleSend
+    // with "/ac off" ($0.00 local intercept, zero API/CLI spawn).
+    const closeProfilesRes = await requestJson(baseUrl, '/v1/click', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'panel_close' },
+    })
+    assert.equal(closeProfilesRes.status, 200)
+    assert.equal(closeProfilesRes.body?.ok, true)
+
+    const e2eWorkspaceDir = path.join(posDir, 'e2e-workspace')
+    fs.mkdirSync(path.join(e2eWorkspaceDir, 'e2e-dir-marker'), { recursive: true })
+
+    await pollUntil('click sidebar_add_workspace', 3000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/click', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'sidebar_add_workspace' },
+      })
+      return res.status === 200 && res.body?.ok === true ? res.body : null
+    })
+
+    await pollUntil('folderpicker initial loadDir complete', 5000, 100, async () => {
+      const pathRes = await requestJson(baseUrl, '/v1/get-value', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'folderpicker_path_input' },
+      })
+      if (pathRes.status !== 200 || typeof pathRes.body?.value !== 'string' || !pathRes.body.value) {
+        return null
+      }
+      const goRes = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'folderpicker_go' },
+      })
+      return goRes.status === 200 && goRes.body?.found === true && goRes.body.items?.[0]?.enabled === true
+        ? goRes.body
+        : null
+    })
+
+    const setFolderPathRes = await requestJson(baseUrl, '/v1/set-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'folderpicker_path_input', value: e2eWorkspaceDir },
+    })
+    assert.equal(setFolderPathRes.status, 200)
+    assert.equal(setFolderPathRes.body?.ok, true)
+
+    const getFolderPathRes = await requestJson(baseUrl, '/v1/get-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'folderpicker_path_input' },
+    })
+    assert.equal(getFolderPathRes.status, 200)
+    assert.equal(getFolderPathRes.body?.value, e2eWorkspaceDir)
+
+    const clickFolderGoRes = await requestJson(baseUrl, '/v1/click', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'folderpicker_go' },
+    })
+    assert.equal(clickFolderGoRes.status, 200)
+    assert.equal(clickFolderGoRes.body?.ok, true)
+
+    await pollUntil('folderpicker navigated to e2eWorkspaceDir', 5000, 100, async () => {
+      const listRes = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { selector: '.folder-picker-item-name' },
+      })
+      const hasMarker =
+        listRes.status === 200 &&
+        Array.isArray(listRes.body?.items) &&
+        listRes.body.items.some((item) => item?.text === 'e2e-dir-marker')
+      if (!hasMarker) return null
+
+      const useBtnRes = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'folderpicker_use_current' },
+      })
+      return useBtnRes.status === 200 &&
+        useBtnRes.body?.found === true &&
+        useBtnRes.body.items?.[0]?.enabled === true
+        ? useBtnRes.body
+        : null
+    })
+
+    const useCurrentRes = await requestJson(baseUrl, '/v1/click', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'folderpicker_use_current' },
+    })
+    assert.equal(useCurrentRes.status, 200)
+    assert.equal(useCurrentRes.body?.ok, true)
+
+    await pollUntil('thumbnail_add visible', 5000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'thumbnail_add' },
+      })
+      return res.status === 200 && res.body?.found === true && res.body.items?.[0]?.visible === true
+        ? res.body
+        : null
+    })
+
+    const clickThumbAddRes = await requestJson(baseUrl, '/v1/click', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'thumbnail_add' },
+    })
+    assert.equal(clickThumbAddRes.status, 200)
+    assert.equal(clickThumbAddRes.body?.ok, true)
+
+    await pollUntil('add_menu_claude_agent visible', 5000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'add_menu_claude_agent' },
+      })
+      return res.status === 200 && res.body?.found === true && res.body.items?.[0]?.visible === true
+        ? res.body
+        : null
+    })
+
+    const clickAddClaudeRes = await requestJson(baseUrl, '/v1/click', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'add_menu_claude_agent' },
+    })
+    assert.equal(clickAddClaudeRes.status, 200)
+    assert.equal(clickAddClaudeRes.body?.ok, true)
+
+    await pollUntil('claude-input visible', 5000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'claude-input' },
+      })
+      return res.status === 200 && res.body?.found === true && res.body.items?.[0]?.visible === true
+        ? res.body
+        : null
+    })
+
+    const setClaudeInputRes = await requestJson(baseUrl, '/v1/set-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'claude-input', value: '/ac off' },
+    })
+    assert.equal(setClaudeInputRes.status, 200)
+    assert.equal(setClaudeInputRes.body?.ok, true)
+
+    const getClaudeInputRes = await requestJson(baseUrl, '/v1/get-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'claude-input' },
+    })
+    assert.equal(getClaudeInputRes.status, 200)
+    assert.equal(getClaudeInputRes.body?.redacted, false)
+    assert.equal(getClaudeInputRes.body?.value, '/ac off')
+
+    const clickClaudeSendRes = await requestJson(baseUrl, '/v1/click', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'claude-send' },
+    })
+    assert.equal(clickClaudeSendRes.status, 200)
+    assert.equal(clickClaudeSendRes.body?.ok, true)
+
+    await pollUntil('claude-input cleared by real handleSend', 3000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/get-value', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'claude-input' },
+      })
+      return res.status === 200 && res.body?.redacted === false && res.body?.value === ''
+        ? res.body
+        : null
+    })
+
+    await pollUntil('rendered system message "Auto-continue disabled."', 3000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { selector: '.claude-message-system' },
+      })
+      if (res.status !== 200 || res.body?.found !== true || !Array.isArray(res.body?.items)) {
+        return null
+      }
+      const match = res.body.items.find(
+        (item) =>
+          item?.visible === true &&
+          typeof item?.text === 'string' &&
+          item.text.includes('Auto-continue disabled.'),
+      )
+      return match ?? null
+    })
+
     await terminateChild(posProc.child)
 
     // 2. Negative real gate check against isolated negDir (BAT_DEV_TEST_CHANNEL unset)

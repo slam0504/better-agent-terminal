@@ -522,4 +522,83 @@ describe('dev-test-bridge core', () => {
     })
     assert.ok(registeredHandler)
   })
+
+  it('(i) query walks ancestor chain for display:none, hidden, aria-hidden, .terminal-wrapper.hidden, and inactive .workspace-container', async () => {
+    const { doc, root } = createStubDocument()
+
+    // 1. Visible element under an ancestor with display: none
+    const hiddenAncestor = new StubElement('div', { 'data-testid': 'ancestor-display-none' })
+    hiddenAncestor.style.display = 'none'
+    const childUnderHidden = new StubElement('button', { 'data-testid': 'child-under-display-none' }, 'Hidden')
+    hiddenAncestor.appendChild(childUnderHidden)
+    root.appendChild(hiddenAncestor)
+
+    // 2. Visible element under .terminal-wrapper.hidden
+    const hiddenWrapper = new StubElement('div', { class: 'terminal-wrapper hidden' })
+    const childUnderHiddenWrapper = new StubElement('textarea', { 'data-testid': 'child-under-hidden-wrapper' })
+    hiddenWrapper.appendChild(childUnderHiddenWrapper)
+    root.appendChild(hiddenWrapper)
+
+    // 3. Visible element under inactive .workspace-container
+    const inactiveWorkspace = new StubElement('div', { class: 'workspace-container' })
+    const childUnderInactiveWs = new StubElement('button', { 'data-testid': 'child-under-inactive-ws' }, 'Inactive')
+    inactiveWorkspace.appendChild(childUnderInactiveWs)
+    root.appendChild(inactiveWorkspace)
+
+    // 4. Visible element under aria-hidden="true" ancestor
+    const ariaHiddenAncestor = new StubElement('div', { 'aria-hidden': 'true' })
+    const childUnderAriaHidden = new StubElement('span', { 'data-testid': 'child-under-aria-hidden' }, 'Aria')
+    ariaHiddenAncestor.appendChild(childUnderAriaHidden)
+    root.appendChild(ariaHiddenAncestor)
+
+    // 5. Visible element whose entire ancestor chain is visible
+    const activeWorkspace = new StubElement('div', { class: 'workspace-container active' })
+    const visibleWrapper = new StubElement('div', { class: 'terminal-wrapper' })
+    const visibleTarget = new StubElement('button', { 'data-testid': 'child-fully-visible' }, 'Visible')
+    visibleWrapper.appendChild(visibleTarget)
+    activeWorkspace.appendChild(visibleWrapper)
+    root.appendChild(activeWorkspace)
+
+    const reports: Array<{ id: string; ok: boolean; payload: Record<string, unknown> }> = []
+    const bridge = createDevTestBridge({
+      doc,
+      report: async (id, ok, payload) => {
+        reports.push({ id, ok, payload })
+      },
+      log: () => {},
+    })
+
+    const hiddenCases = [
+      'child-under-display-none',
+      'child-under-hidden-wrapper',
+      'child-under-inactive-ws',
+      'child-under-aria-hidden',
+    ]
+
+    for (const testId of hiddenCases) {
+      await bridge.handleRequest({
+        id: `req-${testId}`,
+        op: 'query',
+        args: { selector: `[data-testid="${testId}"]` },
+      })
+      const report = reports[reports.length - 1]
+      assert.equal(report.ok, true)
+      assert.equal(report.payload.found, true)
+      const items = report.payload.items as Array<Record<string, unknown>>
+      assert.equal(items.length, 1)
+      assert.equal(items[0].visible, false, `Expected ${testId} to report visible: false`)
+    }
+
+    await bridge.handleRequest({
+      id: 'req-child-fully-visible',
+      op: 'query',
+      args: { selector: '[data-testid="child-fully-visible"]' },
+    })
+    const visibleReport = reports[reports.length - 1]
+    assert.equal(visibleReport.ok, true)
+    assert.equal(visibleReport.payload.found, true)
+    const visibleItems = visibleReport.payload.items as Array<Record<string, unknown>>
+    assert.equal(visibleItems.length, 1)
+    assert.equal(visibleItems[0].visible, true, 'Expected child-fully-visible to report visible: true')
+  })
 })
