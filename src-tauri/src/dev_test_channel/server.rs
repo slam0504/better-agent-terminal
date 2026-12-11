@@ -380,6 +380,25 @@ mod tests {
     use super::*;
     use crate::dev_test_channel::auth::generate_token;
 
+    fn read_until_server_closes(stream: &mut TcpStream) -> Vec<u8> {
+        let mut buf = Vec::new();
+        match stream.read_to_end(&mut buf) {
+            Ok(_) => buf,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                buf
+            }
+            Err(err) => panic!(
+                "expected server to close connection cleanly (EOF / ConnectionReset / BrokenPipe), got {err} (kind={:?})",
+                err.kind()
+            ),
+        }
+    }
+
     fn send_raw_http(port: u16, raw: &[u8]) -> (u16, String) {
         let mut stream =
             TcpStream::connect(("127.0.0.1", port)).expect("connect to test channel server");
@@ -389,8 +408,7 @@ mod tests {
         stream.write_all(raw).expect("write request");
         stream.flush().expect("flush request");
 
-        let mut buf = Vec::new();
-        let _ = stream.read_to_end(&mut buf);
+        let buf = read_until_server_closes(&mut stream);
         let text = String::from_utf8_lossy(&buf).to_string();
         let status = text
             .lines()
@@ -529,10 +547,37 @@ mod tests {
         let req = format!(
             "POST /v1/query HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 2048\r\n\r\n"
         );
-        let (status, body) = send_raw_http(port, req.as_bytes());
+        let start = std::time::Instant::now();
+        let mut stream =
+            TcpStream::connect(("127.0.0.1", port)).expect("connect to test channel server");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("set read timeout");
+        stream.write_all(req.as_bytes()).expect("write request");
+        stream.flush().expect("flush request");
+
+        // Must receive EOF / ConnectionReset / BrokenPipe from server (never TimedOut / WouldBlock)
+        let buf = read_until_server_closes(&mut stream);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "server must close connection promptly after 413 response, elapsed={:?}",
+            start.elapsed()
+        );
+
+        let text = String::from_utf8_lossy(&buf);
+        let status = text
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse::<u16>().ok())
+            .unwrap_or(0);
+        let body = text
+            .split_once("\r\n\r\n")
+            .map(|(_, b)| b)
+            .unwrap_or_default();
         assert_eq!(status, 413);
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"],
+            serde_json::from_str::<serde_json::Value>(body).unwrap()["error"],
             serde_json::json!("payload_too_large")
         );
 
@@ -550,7 +595,7 @@ mod tests {
 
         // Open a slow connection that sends partial headers and stalls
         let mut slow = TcpStream::connect(("127.0.0.1", port)).expect("connect slow");
-        slow.set_read_timeout(Some(Duration::from_secs(2)))
+        slow.set_read_timeout(Some(Duration::from_secs(3)))
             .expect("set timeout");
         slow.write_all(b"GET /v1/health HTTP/1.1\r\n").unwrap();
         slow.flush().unwrap();
@@ -562,9 +607,18 @@ mod tests {
         let (status, _) = send_raw_http(port, req.as_bytes());
         assert_eq!(status, 200);
 
-        // And the slow connection should be closed by the server after read_timeout
-        let mut buf = Vec::new();
-        let _ = slow.read_to_end(&mut buf);
+        // Server must actively close the slow connection after read_timeout (never client TimedOut)
+        let wait_start = std::time::Instant::now();
+        let closed_buf = read_until_server_closes(&mut slow);
+        assert!(
+            closed_buf.is_empty(),
+            "timed-out slow connection should close without response body"
+        );
+        assert!(
+            wait_start.elapsed() < Duration::from_secs(2),
+            "slow connection should close shortly after server 150ms read_timeout, elapsed={:?}",
+            wait_start.elapsed()
+        );
 
         handle.shutdown();
     }

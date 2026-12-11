@@ -65,6 +65,19 @@ assert.match(
   'lib.rs must gate dev_test_channel::start(...) behind #[cfg(all(feature = "desktop", feature = "dev-test-channel"))]',
 )
 
+// Pre-init gate snapshot before scope_desktop_instance
+assert.match(
+  libRs,
+  /#\[cfg\(all\(feature\s*=\s*"desktop",\s*feature\s*=\s*"dev-test-channel"\)\)\][\s\S]{0,160}dev_test_channel::gate::capture_pre_init_gate_snapshot\(\)/,
+  'lib.rs must gate dev_test_channel::gate::capture_pre_init_gate_snapshot() behind #[cfg(all(feature = "desktop", feature = "dev-test-channel"))]',
+)
+const snapshotIdx = libRs.indexOf('dev_test_channel::gate::capture_pre_init_gate_snapshot()')
+const scopeIdx = libRs.indexOf('app_data::scope_desktop_instance(')
+assert.ok(
+  snapshotIdx !== -1 && scopeIdx !== -1 && snapshotIdx < scopeIdx,
+  'dev_test_channel::gate::capture_pre_init_gate_snapshot() must run before app_data::scope_desktop_instance()',
+)
+
 // Command registration (dev_test_channel::dev_test_channel_report)
 const reportIdx = libRs.indexOf('dev_test_channel::dev_test_channel_report')
 assert.ok(

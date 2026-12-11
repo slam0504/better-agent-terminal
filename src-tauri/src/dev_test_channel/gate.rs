@@ -1,7 +1,8 @@
 use std::fmt;
-use std::fs::OpenOptions;
-use std::io::Write;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const DEV_TEST_CHANNEL_ENV: &str = "BAT_DEV_TEST_CHANNEL";
 pub const TAURI_DATA_DIR_ENV: &str = crate::app_data::TAURI_DATA_DIR_ENV;
@@ -77,41 +78,150 @@ pub fn evaluate_runtime_gate_from_env() -> Result<RuntimeGateConfig, GateRejecti
     evaluate_runtime_gate(channel_env.as_deref(), data_dir_env.as_deref())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreInitGateSnapshot {
+    decision: Result<RuntimeGateConfig, GateRejection>,
+}
+
+impl PreInitGateSnapshot {
+    #[allow(dead_code)]
+    pub fn capture(channel_env: Option<&str>, data_dir_env: Option<&str>) -> Self {
+        Self {
+            decision: evaluate_runtime_gate(channel_env, data_dir_env),
+        }
+    }
+
+    pub fn capture_from_env() -> Self {
+        Self {
+            decision: evaluate_runtime_gate_from_env(),
+        }
+    }
+
+    pub fn evaluate(&self) -> Result<RuntimeGateConfig, GateRejection> {
+        match &self.decision {
+            Ok(cfg) => {
+                if !cfg.data_dir.exists() {
+                    return Err(GateRejection::DataDirNotFound(cfg.data_dir.clone()));
+                }
+                if !cfg.data_dir.is_dir() {
+                    return Err(GateRejection::DataDirNotDirectory(cfg.data_dir.clone()));
+                }
+                Ok(cfg.clone())
+            }
+            Err(err) => Err(err.clone()),
+        }
+    }
+}
+
+static PRE_INIT_GATE_SNAPSHOT: OnceLock<PreInitGateSnapshot> = OnceLock::new();
+
+/// Captures runtime gate eligibility before `scope_desktop_instance` can create
+/// a previously nonexistent `BAT_TAURI_DATA_DIR`.
+pub fn capture_pre_init_gate_snapshot() {
+    let _ = PRE_INIT_GATE_SNAPSHOT.set(PreInitGateSnapshot::capture_from_env());
+}
+
+pub fn evaluate_runtime_gate_with_snapshot() -> Result<RuntimeGateConfig, GateRejection> {
+    if let Some(snapshot) = PRE_INIT_GATE_SNAPSHOT.get() {
+        snapshot.evaluate()
+    } else {
+        evaluate_runtime_gate_from_env()
+    }
+}
+
 pub fn channel_info_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CHANNEL_INFO_FILENAME)
 }
 
-pub fn write_channel_info(data_dir: &Path, port: u16, token: &str) -> std::io::Result<PathBuf> {
+fn ensure_not_symlink_dir(data_dir: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(data_dir)?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "dev-test-channel data_dir must be a real directory, not a symlink: {}",
+                data_dir.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_target_is_safe_to_replace(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing to write {} through symlink or non-regular file",
+                        path.display()
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn write_channel_info(data_dir: &Path, port: u16, token: &str) -> io::Result<PathBuf> {
+    ensure_not_symlink_dir(data_dir)?;
     let path = channel_info_path(data_dir);
+    ensure_target_is_safe_to_replace(&path)?;
+
     let payload = serde_json::json!({
         "port": port,
         "token": token,
     })
     .to_string();
 
-    #[cfg(unix)]
-    let mut file = {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let file = OpenOptions::new()
+    let tmp_path = data_dir.join(format!(
+        "dev-test-channel.tmp.{}.{:016x}",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+
+    let write_res: io::Result<()> = (|| {
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp_path)?;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            file
+        };
+
+        #[cfg(not(unix))]
+        let mut file = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        file
-    };
+            .create_new(true)
+            .open(&tmp_path)?;
 
-    #[cfg(not(unix))]
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
+        file.write_all(payload.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.flush()?;
+        Ok(())
+    })();
 
-    file.write_all(payload.as_bytes())?;
-    file.write_all(b"\n")?;
-    file.flush()?;
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = ensure_target_is_safe_to_replace(&path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, &path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
 
     Ok(path)
 }
@@ -233,5 +343,108 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_follow_symlink_for_channel_info_and_preserves_external_file() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let external_dir = unique_temp_dir("symlink-external");
+        let sentinel_path = external_dir.join("sentinel.txt");
+        fs::write(&sentinel_path, b"DO_NOT_TOUCH").expect("write sentinel");
+        fs::set_permissions(&sentinel_path, fs::Permissions::from_mode(0o644))
+            .expect("set sentinel permissions");
+
+        let data_dir = unique_temp_dir("symlink-data-dir");
+        let link_path = data_dir.join(CHANNEL_INFO_FILENAME);
+        symlink(&sentinel_path, &link_path).expect("create symlink");
+
+        let token = "b".repeat(64);
+        let result = write_channel_info(&data_dir, 43210, &token);
+        assert!(
+            result.is_err(),
+            "write_channel_info must reject symlinked dev-test-channel.json, got {result:?}"
+        );
+
+        let sentinel_content = fs::read_to_string(&sentinel_path).expect("read sentinel");
+        assert_eq!(
+            sentinel_content, "DO_NOT_TOUCH",
+            "external sentinel file must remain untouched"
+        );
+        let sentinel_mode = fs::metadata(&sentinel_path)
+            .expect("sentinel metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            sentinel_mode, 0o644,
+            "external sentinel file permissions must not be modified, got {:o}",
+            sentinel_mode
+        );
+
+        let _ = fs::remove_dir_all(&data_dir);
+        let _ = fs::remove_dir_all(&external_dir);
+    }
+
+    #[test]
+    fn pre_init_snapshot_still_rejects_after_directory_is_created_later() {
+        let missing = std::env::temp_dir().join(format!(
+            "bat-dtc-preinit-missing-{}-{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let _ = fs::remove_dir_all(&missing);
+
+        // Capture snapshot before scope_desktop_instance runs
+        let snapshot = PreInitGateSnapshot::capture(Some("1"), missing.to_str());
+
+        // Simulate scope_desktop_instance creating the previously nonexistent directory
+        fs::create_dir_all(&missing).expect("create dir after snapshot");
+        assert!(missing.is_dir());
+
+        // Gate evaluation must still reject because directory did not exist pre-init
+        let res = snapshot.evaluate();
+        assert_eq!(res, Err(GateRejection::DataDirNotFound(missing.clone())));
+
+        let _ = fs::remove_dir_all(&missing);
+    }
+
+    #[test]
+    fn pre_init_snapshot_accepts_preexisting_directory() {
+        let dir = unique_temp_dir("preinit-valid");
+        let snapshot = PreInitGateSnapshot::capture(Some("1"), dir.to_str());
+        assert_eq!(
+            snapshot.evaluate(),
+            Ok(RuntimeGateConfig {
+                data_dir: dir.clone()
+            })
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlink_data_dir_for_channel_info() {
+        use std::os::unix::fs::symlink;
+
+        let real_dir = unique_temp_dir("symlink-real-dir");
+        let link_parent = unique_temp_dir("symlink-link-parent");
+        let symlinked_data_dir = link_parent.join("linked-data-dir");
+        symlink(&real_dir, &symlinked_data_dir).expect("create dir symlink");
+
+        let token = "c".repeat(64);
+        let result = write_channel_info(&symlinked_data_dir, 43210, &token);
+        assert!(
+            result.is_err(),
+            "write_channel_info must reject symlinked data_dir, got {result:?}"
+        );
+        assert!(
+            !real_dir.join(CHANNEL_INFO_FILENAME).exists(),
+            "must not write channel info through symlinked data_dir"
+        );
+
+        let _ = fs::remove_dir_all(&link_parent);
+        let _ = fs::remove_dir_all(&real_dir);
     }
 }

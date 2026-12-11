@@ -162,6 +162,8 @@ pub fn run_headless_server_cli(context: tauri::Context<tauri::Wry>) -> i32 {
 
 #[cfg(feature = "desktop")]
 pub fn run(mut context: tauri::Context<tauri::Wry>) {
+    #[cfg(all(feature = "desktop", feature = "dev-test-channel"))]
+    dev_test_channel::gate::capture_pre_init_gate_snapshot();
     // Explicit data directories (dev and smoke tests) are independent hosts.
     // Give their native instance locks a separate identity from the installed app.
     app_data::scope_desktop_instance(&mut context)
