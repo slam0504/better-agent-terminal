@@ -22,6 +22,7 @@ interface SelectorTargetSpec {
   selectors: string[]
   sensitive?: boolean
   multi?: boolean
+  sessionScoped?: boolean
 }
 
 const SELECTOR_TARGETS: Record<string, SelectorTargetSpec> = {
@@ -81,17 +82,17 @@ const SELECTOR_TARGETS: Record<string, SelectorTargetSpec> = {
   thumbnail_add: { selectors: ['[data-testid="thumbnail-add"]', '.thumbnail-add-btn'] },
 
   // MainPanel
-  terminal_restart: { selectors: ['[data-testid="terminal-restart"]'] },
+  terminal_restart: { selectors: ['[data-testid="terminal-restart"]'], sessionScoped: true },
 
   // ClaudeAgentPanel
-  claude_prompt_input: { selectors: ['[data-testid="claude-input"]', 'textarea.claude-input'] },
-  'claude-input': { selectors: ['[data-testid="claude-input"]', 'textarea.claude-input'] },
-  'claude-prompt-input': { selectors: ['[data-testid="claude-input"]', 'textarea.claude-input'] },
-  claude_send: { selectors: ['[data-testid="claude-send"]', '.claude-send-btn:not(.claude-stop-btn)'] },
-  'claude-send': { selectors: ['[data-testid="claude-send"]', '.claude-send-btn:not(.claude-stop-btn)'] },
-  claude_stop: { selectors: ['[data-testid="claude-stop"]', '.claude-stop-btn'] },
-  'claude-stop': { selectors: ['[data-testid="claude-stop"]', '.claude-stop-btn'] },
-  claude_reload: { selectors: ['[data-testid="claude-reload"]', '.claude-session-reload'] },
+  claude_prompt_input: { selectors: ['[data-testid="claude-input"]', 'textarea.claude-input'], sessionScoped: true },
+  'claude-input': { selectors: ['[data-testid="claude-input"]', 'textarea.claude-input'], sessionScoped: true },
+  'claude-prompt-input': { selectors: ['[data-testid="claude-input"]', 'textarea.claude-input'], sessionScoped: true },
+  claude_send: { selectors: ['[data-testid="claude-send"]', '.claude-send-btn:not(.claude-stop-btn)'], sessionScoped: true },
+  'claude-send': { selectors: ['[data-testid="claude-send"]', '.claude-send-btn:not(.claude-stop-btn)'], sessionScoped: true },
+  claude_stop: { selectors: ['[data-testid="claude-stop"]', '.claude-stop-btn'], sessionScoped: true },
+  'claude-stop': { selectors: ['[data-testid="claude-stop"]', '.claude-stop-btn'], sessionScoped: true },
+  claude_reload: { selectors: ['[data-testid="claude-reload"]', '.claude-session-reload'], sessionScoped: true },
 }
 
 function queryFirst(doc: BridgeDocument, selectors: string[]): BridgeElement | null {
@@ -115,20 +116,91 @@ function isReloadingElement(el: BridgeElement): boolean {
   return (el.textContent ?? '').includes('Reloading')
 }
 
-function isVisibleElement(el: BridgeElement | null, doc: BridgeDocument): boolean {
+type ChainBridgeElement = BridgeElement & {
+  parentElement?: ChainBridgeElement | null
+}
+
+function isElementChainVisible(el: BridgeElement | null, doc: BridgeDocument): boolean {
   if (!el) return false
-  if (el.hidden === true || el.getAttribute('aria-hidden') === 'true') return false
-  if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return false
   const getComputed = doc.defaultView?.getComputedStyle
-  if (typeof getComputed === 'function') {
-    try {
-      const computed = getComputed(el as unknown as Element)
-      if (computed?.display === 'none' || computed?.visibility === 'hidden') return false
-    } catch {
-      // Ignore non-DOM stub elements when getComputedStyle rejects them.
+  const visited = new Set<ChainBridgeElement>()
+  let node: ChainBridgeElement | null | undefined = el as ChainBridgeElement
+
+  while (node && !visited.has(node)) {
+    visited.add(node)
+    if (
+      node.hidden === true ||
+      node.getAttribute('hidden') !== null ||
+      node.getAttribute('aria-hidden') === 'true'
+    ) {
+      return false
+    }
+    if (node.style?.display === 'none' || node.style?.visibility === 'hidden') {
+      return false
+    }
+    if (typeof getComputed === 'function') {
+      try {
+        const computed = getComputed(node as unknown as Element)
+        if (computed?.display === 'none' || computed?.visibility === 'hidden') {
+          return false
+        }
+      } catch {
+        // Ignore non-DOM stub elements when getComputedStyle rejects them.
+      }
+    }
+    const classTokens = (node.getAttribute('class') ?? '').trim().split(/\s+/).filter(Boolean)
+    if (classTokens.includes('terminal-wrapper') && classTokens.includes('hidden')) {
+      return false
+    }
+    if (classTokens.includes('workspace-container') && !classTokens.includes('active')) {
+      return false
+    }
+    node = node.parentElement
+  }
+
+  return true
+}
+
+function queryFirstVisible(doc: BridgeDocument, selectors: string[]): BridgeElement | null {
+  for (const selector of selectors) {
+    const matches = Array.from(doc.querySelectorAll(selector))
+    for (const el of matches) {
+      if (isElementChainVisible(el, doc)) return el
     }
   }
-  return true
+  return null
+}
+
+function queryVisibleUnique(doc: BridgeDocument, selectors: string[]): ResolvedTarget | null {
+  const seen = new Set<BridgeElement>()
+  const visible: BridgeElement[] = []
+  for (const selector of selectors) {
+    const matches = Array.from(doc.querySelectorAll(selector))
+    for (const el of matches) {
+      if (seen.has(el)) continue
+      seen.add(el)
+      if (isElementChainVisible(el, doc)) {
+        visible.push(el)
+      }
+    }
+  }
+
+  if (visible.length === 0) return null
+  if (visible.length === 1) return { element: visible[0] }
+
+  const ambiguousError = (): never => {
+    throw new Error('ambiguous_target: multiple visible session elements match')
+  }
+  return {
+    elements: visible,
+    click: ambiguousError,
+    setValue: ambiguousError,
+    getValue: ambiguousError,
+  }
+}
+
+function isVisibleElement(el: BridgeElement | null, doc: BridgeDocument): boolean {
+  return isElementChainVisible(el, doc)
 }
 
 function detectActiveSettingsTab(doc: BridgeDocument): string | null {
@@ -147,9 +219,9 @@ export function getG5PanelState(doc: BridgeDocument): G5PanelState {
   const profilePanelEl = queryFirst(doc, ['[data-testid="profile-panel"]'])
   const settingsPanelEl = queryFirst(doc, ['[data-testid="settings-panel"]'])
   const addMenuEl = queryFirst(doc, ['[data-testid="thumbnail-add-menu"]', '.thumbnail-add-menu'])
-  const claudeInputEl = queryFirst(doc, ['[data-testid="claude-input"]', 'textarea.claude-input'])
-  const stopBtnEl = queryFirst(doc, ['[data-testid="claude-stop"]', '.claude-stop-btn'])
-  const terminalEl = queryFirst(doc, ['[data-testid="terminal-restart"]', '.main-panel'])
+  const claudeInputEl = queryFirstVisible(doc, ['[data-testid="claude-input"]', 'textarea.claude-input'])
+  const stopBtnEl = queryFirstVisible(doc, ['[data-testid="claude-stop"]', '.claude-stop-btn'])
+  const terminalEl = queryFirstVisible(doc, ['[data-testid="terminal-restart"]', '.main-panel'])
   const sidebarEl = queryFirst(doc, ['[data-testid="sidebar-profiles"]', '.sidebar'])
   const badgeEl = queryFirst(doc, ['[data-testid="sidebar-profile-badge"]', '.sidebar-profile-badge'])
 
@@ -216,14 +288,27 @@ export function resolveG5Target(target: string, doc: BridgeDocument): ResolvedTa
   }
 
   if (target === 'claude_reloading') {
-    const reloadBtn = queryFirst(doc, ['[data-testid="claude-reload"]', '.claude-session-reload'])
+    const unique = queryVisibleUnique(doc, ['[data-testid="claude-reload"]', '.claude-session-reload'])
+    if (!unique) return { element: null }
+    if (unique.elements) return unique
     return {
-      element: reloadBtn && isReloadingElement(reloadBtn) ? reloadBtn : null,
+      element: unique.element && isReloadingElement(unique.element) ? unique.element : null,
     }
   }
 
   const spec = SELECTOR_TARGETS[target]
   if (!spec) return null
+
+  if (spec.sessionScoped) {
+    const unique = queryVisibleUnique(doc, spec.selectors)
+    if (!unique) {
+      return { element: null, sensitive: spec.sensitive }
+    }
+    return {
+      ...unique,
+      sensitive: spec.sensitive,
+    }
+  }
 
   if (spec.multi) {
     const matches = queryAllFirst(doc, spec.selectors)

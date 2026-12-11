@@ -302,6 +302,23 @@ async function runRealTauriWebviewReactE2E(baseEnv) {
       return res.status === 200 && res.body?.found === true ? res.body : null
     })
 
+    const setPortRes = await requestJson(baseUrl, '/v1/set-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'settings_remote_port', value: '19888' },
+    })
+    assert.equal(setPortRes.status, 200)
+    assert.equal(setPortRes.body?.ok, true)
+
+    const getPortRes = await requestJson(baseUrl, '/v1/get-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'settings_remote_port' },
+    })
+    assert.equal(getPortRes.status, 200)
+    assert.equal(getPortRes.body?.redacted, false)
+    assert.equal(getPortRes.body?.value, '19888')
+
     const closeSettingsRes = await requestJson(baseUrl, '/v1/click', {
       method: 'POST',
       token: info.token,
@@ -328,15 +345,60 @@ async function runRealTauriWebviewReactE2E(baseEnv) {
       return res.status === 200 && res.body?.ok === true ? res.body : null
     })
 
-    const secretInput = 'bat-real-e2e-secret-token-987654'
-    await pollUntil('set-value profiles_token_input', 3000, 100, async () => {
+    await pollUntil('set-value profiles_name_input', 3000, 100, async () => {
       const res = await requestJson(baseUrl, '/v1/set-value', {
         method: 'POST',
         token: info.token,
-        body: { target: 'profiles_token_input', value: secretInput },
+        body: { target: 'profiles_name_input', value: 'e2e-smoke-profile' },
       })
       return res.status === 200 && res.body?.ok === true ? res.body : null
     })
+
+    const getNameRes = await requestJson(baseUrl, '/v1/get-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'profiles_name_input' },
+    })
+    assert.equal(getNameRes.status, 200)
+    assert.equal(getNameRes.body?.redacted, false)
+    assert.equal(getNameRes.body?.value, 'e2e-smoke-profile')
+
+    const smokeSecretToken = 'smoke_secret_token_999'
+    const smokeConnUrl = `wss://127.0.0.1:18875/?token=${smokeSecretToken}&fp=SHA256:abcdef123456`
+    const setConnUrlRes = await requestJson(baseUrl, '/v1/set-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'profiles_url_input', value: smokeConnUrl },
+    })
+    assert.equal(setConnUrlRes.status, 200)
+    assert.equal(setConnUrlRes.body?.ok, true)
+
+    const getHostRes = await requestJson(baseUrl, '/v1/get-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'profiles_host_input' },
+    })
+    assert.equal(getHostRes.status, 200)
+    assert.equal(getHostRes.body?.redacted, false)
+    assert.equal(getHostRes.body?.value, '127.0.0.1')
+
+    const getParsedPortRes = await requestJson(baseUrl, '/v1/get-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'profiles_port_input' },
+    })
+    assert.equal(getParsedPortRes.status, 200)
+    assert.equal(getParsedPortRes.body?.redacted, false)
+    assert.equal(getParsedPortRes.body?.value, '18875')
+
+    const getClearedUrlRes = await requestJson(baseUrl, '/v1/get-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'profiles_url_input' },
+    })
+    assert.equal(getClearedUrlRes.status, 200)
+    assert.equal(getClearedUrlRes.body?.redacted, false)
+    assert.equal(getClearedUrlRes.body?.value, '')
 
     const getSecretRes = await requestJson(baseUrl, '/v1/get-value', {
       method: 'POST',
@@ -347,7 +409,7 @@ async function runRealTauriWebviewReactE2E(baseEnv) {
     assert.equal(getSecretRes.body?.redacted, true)
     assert.equal(getSecretRes.body?.value, '***')
     assert.equal(
-      JSON.stringify(getSecretRes.body).includes(secretInput),
+      JSON.stringify(getSecretRes.body).includes(smokeSecretToken),
       false,
       'get-value response must never contain sensitive plaintext',
     )
@@ -366,6 +428,11 @@ async function runRealTauriWebviewReactE2E(baseEnv) {
 
     const negProc = spawnBatInstance(binaryPath, negEnv, trackedChildren)
     await delay(2500)
+    assert.equal(
+      negProc.child.exitCode === null && negProc.child.signalCode === null,
+      true,
+      `Expected negative-gate process to remain alive without BAT_DEV_TEST_CHANNEL (exitCode=${negProc.child.exitCode}, signalCode=${negProc.child.signalCode}): ${negProc.getLogs()}`,
+    )
     assert.equal(
       fs.existsSync(path.join(negDir, 'dev-test-channel.json')),
       false,

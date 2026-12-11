@@ -641,6 +641,124 @@ describe('M6 G5 dev-test-targets', () => {
     assert.deepEqual(sentPrompts, ['Summarize M6 status', 'Alias prompt check'])
   })
 
+  it('session-scoped targets ignore hidden inactive session and target only active visible session', async () => {
+    const { doc, root } = createStubDocument()
+
+    // 1st mounted session: inactive workspace + hidden terminal-wrapper
+    const inactiveWs = new StubElement('div', { class: 'workspace-container' })
+    const inactiveWrapper = new StubElement('div', { class: 'terminal-wrapper hidden' })
+    inactiveWrapper.style.display = 'none'
+    const inactiveInput = new StubHTMLTextAreaElement({
+      class: 'claude-input',
+      'data-testid': 'claude-input',
+    })
+    const inactiveSend = new StubElement('button', {
+      class: 'claude-send-btn',
+      'data-testid': 'claude-send',
+    }, '▶')
+    inactiveWrapper.appendChild(inactiveInput)
+    inactiveWrapper.appendChild(inactiveSend)
+    inactiveWs.appendChild(inactiveWrapper)
+    root.appendChild(inactiveWs)
+
+    // 2nd mounted session: active workspace + visible terminal-wrapper
+    const activeWs = new StubElement('div', { class: 'workspace-container active' })
+    const activeWrapper = new StubElement('div', { class: 'terminal-wrapper active' })
+    const activeInput = new StubHTMLTextAreaElement({
+      class: 'claude-input',
+      'data-testid': 'claude-input',
+    })
+    const activeSend = new StubElement('button', {
+      class: 'claude-send-btn',
+      'data-testid': 'claude-send',
+    }, '▶')
+    let activeInputSynced = ''
+    activeInput.addEventListener('input', () => {
+      activeInputSynced = activeInput.value
+    })
+    activeWrapper.appendChild(activeInput)
+    activeWrapper.appendChild(activeSend)
+    activeWs.appendChild(activeWrapper)
+    root.appendChild(activeWs)
+
+    const { bridge, reports } = createTestBridge(doc)
+
+    await bridge.handleRequest({
+      id: 'req-multi-set',
+      op: 'set-value',
+      args: { target: 'claude-input', value: 'hello active' },
+    })
+    assert.equal(reports[0].ok, true)
+    assert.equal(inactiveInput.value, '')
+    assert.equal(activeInput.value, 'hello active')
+    assert.equal(activeInputSynced, 'hello active')
+
+    await bridge.handleRequest({
+      id: 'req-multi-send',
+      op: 'click',
+      args: { target: 'claude-send' },
+    })
+    assert.equal(reports[1].ok, true)
+    assert.equal(inactiveSend.clickedCount, 0)
+    assert.equal(activeSend.clickedCount, 1)
+
+    const panelState = getG5PanelState(doc)
+    assert.equal(panelState.claudeInputVisible, true)
+    assert.equal(panelState.activePanel, 'claude')
+  })
+
+  it('session-scoped targets reject ambiguous multiple visible sessions without mutating either', async () => {
+    const { doc, root } = createStubDocument()
+
+    const ws1 = new StubElement('div', { class: 'workspace-container active' })
+    const input1 = new StubHTMLTextAreaElement({
+      class: 'claude-input',
+      'data-testid': 'claude-input',
+    })
+    const send1 = new StubElement('button', {
+      class: 'claude-send-btn',
+      'data-testid': 'claude-send',
+    }, '▶')
+    ws1.appendChild(input1)
+    ws1.appendChild(send1)
+    root.appendChild(ws1)
+
+    const ws2 = new StubElement('div', { class: 'workspace-container active' })
+    const input2 = new StubHTMLTextAreaElement({
+      class: 'claude-input',
+      'data-testid': 'claude-input',
+    })
+    const send2 = new StubElement('button', {
+      class: 'claude-send-btn',
+      'data-testid': 'claude-send',
+    }, '▶')
+    ws2.appendChild(input2)
+    ws2.appendChild(send2)
+    root.appendChild(ws2)
+
+    const { bridge, reports } = createTestBridge(doc)
+
+    await bridge.handleRequest({
+      id: 'req-ambig-set',
+      op: 'set-value',
+      args: { target: 'claude-input', value: 'should not land' },
+    })
+    assert.equal(reports[0].ok, false)
+    assert.match(String(reports[0].payload.error ?? ''), /ambiguous_target/)
+    assert.equal(input1.value, '')
+    assert.equal(input2.value, '')
+
+    await bridge.handleRequest({
+      id: 'req-ambig-click',
+      op: 'click',
+      args: { target: 'claude-send' },
+    })
+    assert.equal(reports[1].ok, false)
+    assert.match(String(reports[1].payload.error ?? ''), /ambiguous_target/)
+    assert.equal(send1.clickedCount, 0)
+    assert.equal(send2.clickedCount, 0)
+  })
+
   it('panel_state provider reports active panel/view state cleanly across overlays and main views', async () => {
     const { doc, body, root } = createStubDocument()
     const sidebar = new StubElement('aside', { class: 'sidebar' })
