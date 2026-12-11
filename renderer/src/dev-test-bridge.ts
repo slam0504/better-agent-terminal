@@ -469,6 +469,47 @@ export function createDevTestBridge(options: DevTestBridgeOptions): DevTestBridg
   }
 }
 
+export interface DevTestBridgeRuntimeDeps {
+  doc: BridgeDocument
+  loadTargets: () => Promise<unknown>
+  invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>
+  listen: (
+    event: string,
+    handler: (event: { payload: DevTestRequest }) => void,
+  ) => Promise<unknown>
+  getWindowLabel?: () => string | Promise<string>
+  log?: BridgeLogFn
+}
+
+export async function initializeDevTestBridgeRuntime(
+  deps: DevTestBridgeRuntimeDeps,
+): Promise<DevTestBridge> {
+  // Load target registry before wiring listener or signaling ready so any
+  // module load failure aborts initialization and never emits ready.
+  await deps.loadTargets()
+
+  const bridge = createDevTestBridge({
+    doc: deps.doc,
+    getWindowLabel: deps.getWindowLabel,
+    report: async (id, ok, payload) => {
+      await deps.invoke('dev_test_channel_report', { id, ok, payload })
+    },
+    log: deps.log,
+  })
+
+  await deps.listen('bat:dev-test-request', (event) => {
+    void bridge.handleRequest(event.payload)
+  })
+
+  await deps.invoke('dev_test_channel_report', {
+    id: BRIDGE_READY_ID,
+    ok: true,
+    payload: { ready: true },
+  })
+
+  return bridge
+}
+
 let bridgeInitPromise: Promise<void> | null = null
 let bridgeReady = false
 
@@ -503,31 +544,22 @@ export async function initDevTestBridge(): Promise<void> {
       }
     }
 
-    // Optional M6 target registry hook: if dev-test-targets.ts is present, load it
-    // so it can call registerTargetResolver / registerPanelStateProvider without
-    // modifying dev-test-bridge.ts.
-    const targetsModuleSpecifier = './dev-test-targets'
-    await import(/* @vite-ignore */ targetsModuleSpecifier).catch(() => {})
-
     const [{ invoke }, { listen }] = await Promise.all([
       import('@tauri-apps/api/core'),
       import('@tauri-apps/api/event'),
     ])
 
-    const bridge = createDevTestBridge({
+    await initializeDevTestBridgeRuntime({
       doc: document as unknown as BridgeDocument,
-      getWindowLabel: () => host.app.getWindowId().catch(() => 'main'),
-      report: async (id, ok, payload) => {
-        await invoke('dev_test_channel_report', { id, ok, payload })
+      loadTargets: async () => {
+        await import('./dev-test-targets')
       },
+      invoke: (cmd, args) => invoke(cmd, args),
+      listen: (event, handler) => listen<DevTestRequest>(event, handler),
+      getWindowLabel: () => host.app.getWindowId().catch(() => 'main'),
       log: dlog,
     })
 
-    await listen<DevTestRequest>('bat:dev-test-request', (event) => {
-      void bridge.handleRequest(event.payload)
-    })
-
-    await sendReady()
     bridgeReady = true
     dlog('[dev-test-bridge] initialized and ready')
   })().catch((err) => {

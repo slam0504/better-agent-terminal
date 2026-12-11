@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -207,5 +207,60 @@ describe('bat-dev-test-channel isolation (AC-1 through AC-5)', () => {
       Array.isArray(mod.SMOKE_CHECKS) && mod.SMOKE_CHECKS.length >= 3,
       'scripts/verify-dev-test-channel.mjs must export SMOKE_CHECKS array',
     )
+  })
+
+  it('dev-test-bridge.ts statically imports ./dev-test-targets without @vite-ignore or silent catch, and built bundle includes G5 targets', async () => {
+    const bridgeSource = await readFile(join(repoRoot, 'renderer/src/dev-test-bridge.ts'), 'utf8')
+    assert.match(
+      bridgeSource,
+      /await\s+import\(\s*['"]\.\/dev-test-targets['"]\s*\)/,
+      'renderer/src/dev-test-bridge.ts must statically import "./dev-test-targets"',
+    )
+    assert.doesNotMatch(
+      bridgeSource,
+      /@vite-ignore/,
+      'renderer/src/dev-test-bridge.ts must not use @vite-ignore',
+    )
+    assert.doesNotMatch(
+      bridgeSource,
+      /import\([^)]*dev-test-targets[^)]*\)\s*\.catch\s*\(/,
+      'renderer/src/dev-test-bridge.ts must not swallow dev-test-targets import errors with .catch()',
+    )
+
+    const assetsDir = join(repoRoot, 'dist-tauri/assets')
+    if (existsSync(assetsDir)) {
+      const entries = await readdir(assetsDir)
+      const jsFiles = entries.filter((name) => name.endsWith('.js'))
+      assert.ok(jsFiles.length > 0, 'dist-tauri/assets must contain built .js chunks')
+
+      const contents = await Promise.all(
+        jsFiles.map(async (name) => ({
+          name,
+          text: await readFile(join(assetsDir, name), 'utf8'),
+        })),
+      )
+
+      const combined = contents.map((c) => c.text).join('\n')
+      for (const symbol of [
+        'profiles_url_input',
+        'add_menu_claude_agent',
+        'settings_token_field',
+        'claude-input',
+      ]) {
+        assert.equal(
+          combined.includes(symbol),
+          true,
+          `Built bundle in dist-tauri/assets must contain G5 target symbol "${symbol}"`,
+        )
+      }
+
+      for (const { name, text } of contents) {
+        assert.doesNotMatch(
+          text,
+          /import\s*\(\s*["'`]\.\/dev-test-targets["'`]\s*\)/,
+          `Built bundle asset ${name} must not contain unresolved import("./dev-test-targets")`,
+        )
+      }
+    }
   })
 })

@@ -767,5 +767,46 @@ describe('M6 G5 dev-test-targets', () => {
         assert.equal(src.includes(marker), true, `${relPath} must include ${marker}`)
       }
     }
+
+    // Dynamic component-alignment check: every [data-testid="..."] referenced
+    // in dev-test-targets.ts must exist in the real TSX component sources.
+    const componentSources = await Promise.all(
+      componentExpectations.map(async ([relPath]) => ({
+        relPath,
+        src: await readFile(join(process.cwd(), relPath), 'utf8'),
+      })),
+    )
+
+    const definedTestIds = new Set<string>()
+    for (const { relPath, src } of componentSources) {
+      for (const match of src.matchAll(/data-testid=["']([^"']+)["']/g)) {
+        definedTestIds.add(match[1])
+      }
+      if (relPath.endsWith('SettingsPanel.tsx') && src.includes('data-testid={`settings-tab-${tab.id}`}')) {
+        const tabsBlock = /const\s+tabs[\s\S]*?=\s*\[([\s\S]*?)\]/.exec(src)?.[1] ?? ''
+        for (const tabMatch of tabsBlock.matchAll(/id:\s*['"]([a-z0-9-]+)['"]/g)) {
+          definedTestIds.add(`settings-tab-${tabMatch[1]}`)
+        }
+      }
+      if (
+        relPath.endsWith('ThumbnailBar.tsx') &&
+        src.includes("preset.id === 'claude-code' ? 'add-menu-claude-agent'")
+      ) {
+        definedTestIds.add('add-menu-claude-agent')
+      }
+    }
+
+    const referencedTestIds = new Set<string>()
+    for (const match of targetsSource.matchAll(/\[data-testid=["']([^"']+)["']\]/g)) {
+      referencedTestIds.add(match[1])
+    }
+    assert.ok(referencedTestIds.size > 0, 'dev-test-targets.ts must reference at least one data-testid')
+
+    const missingInComponents = [...referencedTestIds].filter((id) => !definedTestIds.has(id))
+    assert.deepEqual(
+      missingInComponents,
+      [],
+      `Every [data-testid="..."] in dev-test-targets.ts must exist in component TSX files; missing: ${missingInComponents.join(', ')}`,
+    )
   })
 })

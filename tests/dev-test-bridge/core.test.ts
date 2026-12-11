@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
+  BRIDGE_READY_ID,
   createDevTestBridge,
+  initializeDevTestBridgeRuntime,
   registerTargetResolver,
   clearTargetResolvers,
   type BridgeDocument,
@@ -466,5 +468,58 @@ describe('dev-test-bridge core', () => {
       unregister()
       clearTargetResolvers()
     }
+  })
+
+  it('(h) initializeDevTestBridgeRuntime never calls sendReady when loadTargets rejects and emits ready when it succeeds', async () => {
+    const { doc } = createStubDocument()
+    const invokeCalls: Array<{ cmd: string; args: Record<string, unknown> }> = []
+    const listenCalls: Array<{ event: string }> = []
+
+    await assert.rejects(
+      () =>
+        initializeDevTestBridgeRuntime({
+          doc,
+          loadTargets: async () => {
+            throw new Error('failed to load dev-test-targets')
+          },
+          invoke: async (cmd, args) => {
+            invokeCalls.push({ cmd, args })
+          },
+          listen: async (event) => {
+            listenCalls.push({ event })
+          },
+          log: () => {},
+        }),
+      /failed to load dev-test-targets/,
+    )
+
+    assert.equal(invokeCalls.length, 0, 'sendReady must NEVER be called if loadTargets rejects')
+    assert.equal(listenCalls.length, 0, 'listen must not be registered if loadTargets rejects')
+
+    let registeredHandler: ((event: { payload: DevTestRequest }) => void) | null = null
+    await initializeDevTestBridgeRuntime({
+      doc,
+      loadTargets: async () => {},
+      invoke: async (cmd, args) => {
+        invokeCalls.push({ cmd, args })
+      },
+      listen: async (event, handler) => {
+        listenCalls.push({ event })
+        registeredHandler = handler
+      },
+      getWindowLabel: () => 'main',
+      log: () => {},
+    })
+
+    assert.equal(listenCalls.length, 1)
+    assert.equal(listenCalls[0].event, 'bat:dev-test-request')
+    assert.equal(invokeCalls.length, 1)
+    assert.equal(invokeCalls[0].cmd, 'dev_test_channel_report')
+    assert.deepEqual(invokeCalls[0].args, {
+      id: BRIDGE_READY_ID,
+      ok: true,
+      payload: { ready: true },
+    })
+    assert.ok(registeredHandler)
   })
 })
