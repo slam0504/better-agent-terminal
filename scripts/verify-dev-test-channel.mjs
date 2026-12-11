@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -12,6 +14,7 @@ export const RUST_SMOKE_TESTS = [
   'dev_test_channel::tests::start_with_logger_end_to_end_writes_0600_info_and_never_logs_real_token',
   'dev_test_channel::tests::start_with_logger_rejects_when_pre_init_snapshot_saw_missing_dir',
   'dev_test_channel::routes::tests::positive_routes_return_200_with_expected_payload',
+  'dev_test_channel::routes::tests::query_accepts_selector_or_target_and_rejects_empty_object',
 ]
 
 const REQUIRED_BUNDLE_SYMBOLS = [
@@ -21,307 +24,364 @@ const REQUIRED_BUNDLE_SYMBOLS = [
   'claude-input',
 ]
 
-const HTTP_BRIDGE_ROUNDTRIP_SCRIPT = `
-import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import http from 'node:http'
-import path from 'node:path'
-import { pathToFileURL } from 'node:url'
-
-const repoRoot = process.cwd()
-const dataDir = process.env.BAT_TAURI_DATA_DIR
-assert.ok(dataDir && fs.existsSync(dataDir), 'BAT_TAURI_DATA_DIR must exist')
-
-const rawBridgeMod = await import(pathToFileURL(path.join(repoRoot, 'renderer/src/dev-test-bridge.ts')).href)
-const bridgeMod = rawBridgeMod.initializeDevTestBridgeRuntime ? rawBridgeMod : rawBridgeMod.default
-const targetsUrl = pathToFileURL(path.join(repoRoot, 'renderer/src/dev-test-targets.ts')).href
-
-class StubEvent {
-  constructor(type, init) {
-    this.type = type
-    this.bubbles = Boolean(init?.bubbles)
-    this.cancelable = Boolean(init?.cancelable)
-    this.target = null
-  }
+function resolveCargoTargetDir(env) {
+  return env.CARGO_TARGET_DIR
+    ? path.resolve(repoRoot, env.CARGO_TARGET_DIR)
+    : path.join(repoRoot, 'src-tauri', 'target')
 }
 
-class StubElement {
-  constructor(tagName, attrs = {}, textContent = '') {
-    this.tagName = tagName.toUpperCase()
-    this.textContent = textContent
-    this.disabled = false
-    this.hidden = false
-    this.style = {}
-    this.children = []
-    this.parentElement = null
-    this.attrs = new Map(Object.entries(attrs))
-  }
-  appendChild(child) {
-    child.parentElement = this
-    this.children.push(child)
-    return child
-  }
-  getAttribute(name) {
-    return this.attrs.get(name) ?? null
-  }
-  dispatchEvent(event) {
-    if (!event.target) event.target = this
-    return true
-  }
-  matches(selector) {
-    const parts = selector.split(',').map((s) => s.trim()).filter(Boolean)
-    return parts.some((part) => {
-      const m = /^\\[([a-zA-Z0-9_-]+)=["']?([^"'\\]]*)["']?\\]$/.exec(part)
-      if (m) return this.getAttribute(m[1]) === m[2]
-      if (part.startsWith('.')) {
-        const cls = (this.getAttribute('class') ?? '').split(/\\s+/)
-        return cls.includes(part.slice(1))
-      }
-      return false
-    })
-  }
-  querySelectorAll(selector) {
-    const out = []
-    const walk = (node) => {
-      for (const child of node.children) {
-        if (child.matches(selector)) out.push(child)
-        walk(child)
-      }
-    }
-    walk(this)
-    return out
-  }
-  querySelector(selector) {
-    return this.querySelectorAll(selector)[0] ?? null
-  }
+function resolveDebugBinaryPath(env) {
+  const targetDir = resolveCargoTargetDir(env)
+  const exeName = process.platform === 'win32'
+    ? 'better-agent-terminal.exe'
+    : 'better-agent-terminal'
+  return path.join(targetDir, 'debug', exeName)
 }
 
-class StubHTMLInputElement extends StubElement {
-  constructor(attrs = {}) {
-    super('input', attrs)
-    this._value = ''
-  }
-  get value() {
-    return this._value
-  }
-  set value(next) {
-    this._value = String(next)
-  }
-}
-
-const body = new StubElement('body')
-const root = new StubElement('div', { id: 'root' })
-body.appendChild(root)
-
-const tokenInput = new StubHTMLInputElement({
-  'data-testid': 'settings-token-field',
-  type: 'text',
-  readonly: 'true',
-})
-root.appendChild(tokenInput)
-
-const portalMenu = new StubElement('div', {
-  class: 'thumbnail-add-menu',
-  'data-testid': 'thumbnail-add-menu',
-})
-const claudePortalBtn = new StubElement(
-  'button',
-  { 'data-testid': 'add-menu-claude-agent', role: 'menuitem' },
-  'Claude Agent',
-)
-portalMenu.appendChild(claudePortalBtn)
-body.appendChild(portalMenu)
-
-const doc = {
-  body,
-  defaultView: {
-    Event: StubEvent,
-    HTMLInputElement: StubHTMLInputElement,
-  },
-  hasFocus: () => true,
-  querySelector: (selector) => body.querySelector(selector),
-  querySelectorAll: (selector) => body.querySelectorAll(selector),
-}
-
-let bridgeReady = false
-let requestHandler = null
-const pending = new Map()
-
-await bridgeMod.initializeDevTestBridgeRuntime({
-  doc,
-  loadTargets: async () => {
-    await import(targetsUrl)
-  },
-  invoke: async (cmd, args) => {
-    if (cmd === 'dev_test_channel_report') {
-      if (args.id === bridgeMod.BRIDGE_READY_ID) {
-        bridgeReady = Boolean(args.ok)
-        return
-      }
-      const resolver = pending.get(args.id)
-      if (resolver) {
-        pending.delete(args.id)
-        resolver({ ok: args.ok, payload: args.payload })
-      }
-    }
-  },
-  listen: async (event, handler) => {
-    if (event === 'bat:dev-test-request') {
-      requestHandler = handler
-    }
-  },
-  getWindowLabel: () => 'main',
-  log: () => {},
-})
-
-assert.equal(bridgeReady, true, 'bridge must signal ready after loading real dev-test-targets')
-assert.equal(typeof requestHandler, 'function', 'bridge must register bat:dev-test-request listener')
-
-function dispatchBridge(op, args) {
-  const id = crypto.randomUUID()
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(id)
-      reject(new Error(\`bridge request timed out: \${op}\`))
-    }, 3000)
-    pending.set(id, (reply) => {
-      clearTimeout(timer)
-      resolve(reply)
-    })
-    requestHandler({ payload: { id, op, args } })
-  })
-}
-
-const token = crypto.randomBytes(32).toString('hex')
-const expectedAuth = Buffer.from(\`Bearer \${token}\`)
-
-function isAuthorized(authHeader) {
-  if (typeof authHeader !== 'string') return false
-  const actual = Buffer.from(authHeader)
-  if (actual.length !== expectedAuth.length) return false
-  return crypto.timingSafeEqual(actual, expectedAuth)
-}
-
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    let raw = ''
-    req.setEncoding('utf8')
-    req.on('data', (chunk) => {
-      raw += chunk
-    })
-    req.on('end', () => {
-      try {
-        resolve(raw ? JSON.parse(raw) : {})
-      } catch (err) {
-        reject(err)
-      }
-    })
-    req.on('error', reject)
-  })
-}
-
-const server = http.createServer(async (req, res) => {
-  const sendJson = (status, body) => {
-    res.writeHead(status, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify(body))
-  }
-
-  if (!isAuthorized(req.headers.authorization)) {
-    sendJson(401, { error: 'unauthorized' })
-    return
-  }
-
-  if (req.method === 'GET' && req.url === '/v1/health') {
-    sendJson(200, { ok: true, version: '1', featureGate: true, bridgeReady })
-    return
-  }
-
-  if (req.method === 'POST' && (req.url === '/v1/set-value' || req.url === '/v1/get-value' || req.url === '/v1/query')) {
-    const op = req.url.slice('/v1/'.length)
-    const args = await readJsonBody(req)
-    const reply = await dispatchBridge(op, args)
-    sendJson(reply.ok ? 200 : 400, reply.payload)
-    return
-  }
-
-  sendJson(404, { error: 'not_found' })
-})
-
-const infoPath = path.join(dataDir, 'dev-test-channel.json')
-
-try {
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  assert.ok(address && typeof address === 'object' && address.port > 0)
-  const baseUrl = \`http://127.0.0.1:\${address.port}\`
-
+function seedIsolatedSettings(dataDir) {
   fs.writeFileSync(
-    infoPath,
-    JSON.stringify({ port: address.port, token, pid: process.pid }),
-    { mode: 0o600 },
+    path.join(dataDir, 'settings.json'),
+    JSON.stringify({
+      codexUnifiedAccounts: false,
+      codexSharedHome: path.join(dataDir, 'codex-home'),
+      remoteServerAutoStart: false,
+    }),
+    'utf8',
   )
-  fs.chmodSync(infoPath, 0o600)
-  const mode = fs.statSync(infoPath).mode & 0o777
-  assert.equal(mode, 0o600, 'dev-test-channel.json must have 0600 permissions')
-
-  const unauthRes = await fetch(\`\${baseUrl}/v1/health\`)
-  assert.equal(unauthRes.status, 401, 'GET /v1/health without token must return 401')
-
-  const authRes = await fetch(\`\${baseUrl}/v1/health\`, {
-    headers: { Authorization: \`Bearer \${token}\` },
-  })
-  assert.equal(authRes.status, 200, 'GET /v1/health with valid token must return 200')
-  const healthJson = await authRes.json()
-  assert.equal(healthJson.ok, true)
-  assert.equal(healthJson.bridgeReady, true)
-
-  const secretValue = 'roundtrip-secret-token-xyz-987654'
-  const setRes = await fetch(\`\${baseUrl}/v1/set-value\`, {
-    method: 'POST',
-    headers: {
-      Authorization: \`Bearer \${token}\`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ target: 'settings_token_field', value: secretValue }),
-  })
-  assert.equal(setRes.status, 200)
-  const setJson = await setRes.json()
-  assert.equal(setJson.ok, true)
-  assert.equal(tokenInput.value, secretValue)
-
-  const getRes = await fetch(\`\${baseUrl}/v1/get-value\`, {
-    method: 'POST',
-    headers: {
-      Authorization: \`Bearer \${token}\`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ target: 'settings_token_field' }),
-  })
-  assert.equal(getRes.status, 200)
-  const getJson = await getRes.json()
-  assert.equal(getJson.redacted, true)
-  assert.equal(getJson.value, '***')
-  assert.equal(JSON.stringify(getJson).includes(secretValue), false)
-
-  const queryRes = await fetch(\`\${baseUrl}/v1/query\`, {
-    method: 'POST',
-    headers: {
-      Authorization: \`Bearer \${token}\`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ target: 'add_menu_claude_agent' }),
-  })
-  assert.equal(queryRes.status, 200)
-  const queryJson = await queryRes.json()
-  assert.equal(queryJson.found, true)
-  assert.equal(queryJson.count, 1)
-  assert.equal(queryJson.items?.[0]?.testId, 'add-menu-claude-agent')
-} finally {
-  await new Promise((resolve) => server.close(resolve))
-  fs.rmSync(infoPath, { force: true })
 }
-`
+
+async function terminateChild(child, timeoutMs = 3000) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) {
+    return
+  }
+
+  await new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(killTimer)
+      resolve()
+    }
+
+    child.once('exit', finish)
+    child.once('close', finish)
+
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      finish()
+      return
+    }
+
+    const killTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // Process may have exited between check and kill.
+        }
+      }
+      setTimeout(finish, 250)
+    }, timeoutMs)
+  })
+}
+
+async function pollUntil(description, timeoutMs, intervalMs, fn) {
+  const deadline = Date.now() + timeoutMs
+  let lastError = null
+  while (Date.now() <= deadline) {
+    try {
+      const value = await fn()
+      if (value) return value
+    } catch (err) {
+      lastError = err
+    }
+    await delay(intervalMs)
+  }
+  const detail = lastError instanceof Error ? `: ${lastError.message}` : ''
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${description}${detail}`)
+}
+
+async function requestJson(baseUrl, routePath, { method = 'GET', token = null, body = undefined } = {}) {
+  const headers = {}
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+  const response = await fetch(`${baseUrl}${routePath}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  const text = await response.text()
+  let json = null
+  try {
+    json = text ? JSON.parse(text) : null
+  } catch {
+    json = { raw: text }
+  }
+  return { status: response.status, body: json }
+}
+
+function spawnBatInstance(binaryPath, env, trackedChildren) {
+  const child = spawn(binaryPath, [], {
+    cwd: repoRoot,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  trackedChildren.add(child)
+
+  let stderrTail = ''
+  const appendLog = (chunk) => {
+    stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4000)
+  }
+  child.stdout?.on('data', appendLog)
+  child.stderr?.on('data', appendLog)
+  child.once('exit', () => {
+    trackedChildren.delete(child)
+  })
+
+  return {
+    child,
+    getLogs: () => stderrTail,
+  }
+}
+
+async function runRealTauriWebviewReactE2E(baseEnv) {
+  const buildResult = spawnSync(
+    'cargo',
+    [
+      'build',
+      '--manifest-path',
+      'src-tauri/Cargo.toml',
+      '--features',
+      'tauri/custom-protocol,dev-test-channel',
+      '--bin',
+      'better-agent-terminal',
+    ],
+    {
+      cwd: repoRoot,
+      env: baseEnv,
+      encoding: 'utf8',
+    },
+  )
+  if (buildResult.error) {
+    throw buildResult.error
+  }
+  if (buildResult.status !== 0) {
+    throw new Error(
+      (buildResult.stderr || buildResult.stdout || `cargo build exited with ${buildResult.status}`).trim(),
+    )
+  }
+
+  const binaryPath = resolveDebugBinaryPath(baseEnv)
+  assert.equal(
+    fs.existsSync(binaryPath),
+    true,
+    `Expected compiled better-agent-terminal binary at ${binaryPath}`,
+  )
+
+  const posDir = fs.mkdtempSync(path.join(repoRoot, '.tmp-dev-test-channel-smoke-pos-'))
+  const negDir = fs.mkdtempSync(path.join(repoRoot, '.tmp-dev-test-channel-smoke-neg-'))
+  seedIsolatedSettings(posDir)
+  seedIsolatedSettings(negDir)
+
+  const trackedChildren = new Set()
+
+  try {
+    // 1. Positive real E2E against isolated posDir
+    const posEnv = {
+      ...baseEnv,
+      BAT_TAURI_DATA_DIR: posDir,
+      BAT_SIDECAR_DATA_DIR: posDir,
+      CODEX_HOME: path.join(posDir, 'codex-home'),
+      BAT_DEV_TEST_CHANNEL: '1',
+      BAT_REMOTE_SERVER_AUTOSTART: '0',
+    }
+
+    const posProc = spawnBatInstance(binaryPath, posEnv, trackedChildren)
+    const infoPath = path.join(posDir, 'dev-test-channel.json')
+
+    const info = await pollUntil('dev-test-channel.json', 15000, 100, () => {
+      if (posProc.child.exitCode !== null) {
+        throw new Error(
+          `better-agent-terminal exited early (${posProc.child.exitCode}): ${posProc.getLogs()}`,
+        )
+      }
+      if (!fs.existsSync(infoPath)) return null
+      const raw = fs.readFileSync(infoPath, 'utf8').trim()
+      if (!raw) return null
+      return JSON.parse(raw)
+    })
+
+    if (process.platform !== 'win32') {
+      const mode = fs.statSync(infoPath).mode & 0o777
+      assert.equal(mode, 0o600, `Expected dev-test-channel.json mode 0600, got ${mode.toString(8)}`)
+    }
+    if (info.host !== undefined) {
+      assert.equal(info.host, '127.0.0.1', 'dev-test-channel.json host must be 127.0.0.1')
+    }
+    assert.equal(
+      Number.isInteger(info.port) && info.port > 0,
+      true,
+      `Expected positive integer port in dev-test-channel.json, got ${info.port}`,
+    )
+    assert.equal(
+      typeof info.token === 'string' && info.token.length === 64,
+      true,
+      'Expected 64-char token in dev-test-channel.json',
+    )
+
+    const baseUrl = `http://127.0.0.1:${info.port}`
+
+    const unauthHealth = await requestJson(baseUrl, '/v1/health')
+    assert.equal(unauthHealth.status, 401, 'GET /v1/health without Authorization must return 401')
+
+    await pollUntil('bridgeReady === true on /v1/health', 20000, 200, async () => {
+      if (posProc.child.exitCode !== null) {
+        throw new Error(
+          `better-agent-terminal exited before bridgeReady (${posProc.child.exitCode}): ${posProc.getLogs()}`,
+        )
+      }
+      const res = await requestJson(baseUrl, '/v1/health', { token: info.token })
+      assert.equal(res.status, 200, `Expected 200 from /v1/health, got ${res.status}`)
+      return res.body?.bridgeReady === true ? res.body : null
+    })
+
+    const statusRes = await requestJson(baseUrl, '/v1/status', { token: info.token })
+    assert.equal(statusRes.status, 200, `Expected 200 from /v1/status, got ${statusRes.status}`)
+    assert.equal(
+      Array.isArray(statusRes.body?.windows)
+        && statusRes.body.windows.some((win) => win?.label === 'main'),
+      true,
+      `Expected main window in /v1/status, got ${JSON.stringify(statusRes.body)}`,
+    )
+    assert.equal(
+      Boolean(statusRes.body?.panel && typeof statusRes.body.panel === 'object'),
+      true,
+      `Expected panel object in /v1/status, got ${JSON.stringify(statusRes.body)}`,
+    )
+
+    await pollUntil('sidebar-settings mounted in real DOM', 5000, 150, async () => {
+      const res = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { selector: "[data-testid='sidebar-settings']" },
+      })
+      if (res.status === 200 && res.body?.found === true) return res.body
+      return null
+    })
+
+    const clickSettingsRes = await requestJson(baseUrl, '/v1/click', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'sidebar_settings' },
+    })
+    assert.equal(clickSettingsRes.status, 200)
+    assert.equal(clickSettingsRes.body?.ok, true)
+
+    await pollUntil('click settings_tab_remote', 3000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/click', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'settings_tab_remote' },
+      })
+      return res.status === 200 && res.body?.ok === true ? res.body : null
+    })
+
+    await pollUntil('query settings_remote_port by target', 3000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/query', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'settings_remote_port' },
+      })
+      return res.status === 200 && res.body?.found === true ? res.body : null
+    })
+
+    const closeSettingsRes = await requestJson(baseUrl, '/v1/click', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'panel_close' },
+    })
+    assert.equal(closeSettingsRes.status, 200)
+    assert.equal(closeSettingsRes.body?.ok, true)
+
+    await pollUntil('click sidebar_profiles', 3000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/click', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'sidebar_profiles' },
+      })
+      return res.status === 200 && res.body?.ok === true ? res.body : null
+    })
+
+    await pollUntil('click profiles_add_remote', 3000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/click', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'profiles_add_remote' },
+      })
+      return res.status === 200 && res.body?.ok === true ? res.body : null
+    })
+
+    const secretInput = 'bat-real-e2e-secret-token-987654'
+    await pollUntil('set-value profiles_token_input', 3000, 100, async () => {
+      const res = await requestJson(baseUrl, '/v1/set-value', {
+        method: 'POST',
+        token: info.token,
+        body: { target: 'profiles_token_input', value: secretInput },
+      })
+      return res.status === 200 && res.body?.ok === true ? res.body : null
+    })
+
+    const getSecretRes = await requestJson(baseUrl, '/v1/get-value', {
+      method: 'POST',
+      token: info.token,
+      body: { target: 'profiles_token_input' },
+    })
+    assert.equal(getSecretRes.status, 200)
+    assert.equal(getSecretRes.body?.redacted, true)
+    assert.equal(getSecretRes.body?.value, '***')
+    assert.equal(
+      JSON.stringify(getSecretRes.body).includes(secretInput),
+      false,
+      'get-value response must never contain sensitive plaintext',
+    )
+
+    await terminateChild(posProc.child)
+
+    // 2. Negative real gate check against isolated negDir (BAT_DEV_TEST_CHANNEL unset)
+    const negEnv = {
+      ...baseEnv,
+      BAT_TAURI_DATA_DIR: negDir,
+      BAT_SIDECAR_DATA_DIR: negDir,
+      CODEX_HOME: path.join(negDir, 'codex-home'),
+      BAT_REMOTE_SERVER_AUTOSTART: '0',
+    }
+    delete negEnv.BAT_DEV_TEST_CHANNEL
+
+    const negProc = spawnBatInstance(binaryPath, negEnv, trackedChildren)
+    await delay(2500)
+    assert.equal(
+      fs.existsSync(path.join(negDir, 'dev-test-channel.json')),
+      false,
+      'dev-test-channel.json must NOT be created when BAT_DEV_TEST_CHANNEL is unset',
+    )
+    await terminateChild(negProc.child)
+  } finally {
+    for (const child of [...trackedChildren]) {
+      await terminateChild(child)
+    }
+    fs.rmSync(posDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    fs.rmSync(negDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    assert.equal(fs.existsSync(posDir), false, `Expected ${posDir} to be removed`)
+    assert.equal(fs.existsSync(negDir), false, `Expected ${negDir} to be removed`)
+  }
+}
 
 export const SMOKE_CHECKS = [
   {
@@ -388,14 +448,33 @@ export const SMOKE_CHECKS = [
     },
   },
   {
-    name: 'http-bridge-targets-roundtrip',
-    command: process.execPath,
-    args: ['--import', 'tsx', '--input-type=module', '-e', HTTP_BRIDGE_ROUNDTRIP_SCRIPT],
+    name: 'real-tauri-webview-react-e2e',
+    run: runRealTauriWebviewReactE2E,
   },
 ]
 
-function runCheck(check, env) {
+async function runCheck(check, env) {
   const startedAt = Date.now()
+  if (typeof check.run === 'function') {
+    try {
+      await check.run(env)
+      return {
+        name: check.name,
+        ok: true,
+        durationMs: Date.now() - startedAt,
+        exitCode: 0,
+      }
+    } catch (err) {
+      return {
+        name: check.name,
+        ok: false,
+        durationMs: Date.now() - startedAt,
+        exitCode: 1,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
   const result = spawnSync(check.command, check.args, {
     cwd: repoRoot,
     env,
@@ -435,7 +514,7 @@ function runCheck(check, env) {
   return entry
 }
 
-export function runSmokeVerification() {
+export async function runSmokeVerification() {
   const isolatedDataDir = fs.mkdtempSync(path.join(repoRoot, '.tmp-dev-test-channel-smoke-'))
   const childEnv = {
     ...process.env,
@@ -450,7 +529,7 @@ export function runSmokeVerification() {
 
   try {
     for (const check of SMOKE_CHECKS) {
-      const outcome = runCheck(check, childEnv)
+      const outcome = await runCheck(check, childEnv)
       checks.push(outcome)
       if (!outcome.ok) {
         break
@@ -458,7 +537,10 @@ export function runSmokeVerification() {
     }
   } finally {
     fs.rmSync(isolatedDataDir, { recursive: true, force: true })
-    isolatedDataDirCleaned = !fs.existsSync(isolatedDataDir)
+    const leftoverSmokeDirs = fs
+      .readdirSync(repoRoot)
+      .filter((entry) => entry.startsWith('.tmp-dev-test-channel-smoke-'))
+    isolatedDataDirCleaned = !fs.existsSync(isolatedDataDir) && leftoverSmokeDirs.length === 0
   }
 
   const ok =
@@ -483,7 +565,7 @@ function isMainModule() {
 }
 
 if (isMainModule()) {
-  const summary = runSmokeVerification()
+  const summary = await runSmokeVerification()
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
   process.exitCode = summary.ok ? 0 : 1
 }

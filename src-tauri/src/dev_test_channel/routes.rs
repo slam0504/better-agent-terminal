@@ -40,16 +40,21 @@ fn parse_json_object(body: &[u8]) -> Result<Map<String, Value>, HttpResponse> {
     }
 }
 
+fn optional_non_empty_str<'a>(obj: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
+    obj.get(field)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+}
+
 fn require_non_empty_str<'a>(
     obj: &'a Map<String, Value>,
     field: &str,
 ) -> Result<&'a str, HttpResponse> {
-    match obj.get(field).and_then(Value::as_str) {
-        Some(value) if !value.trim().is_empty() => Ok(value),
-        _ => Err(HttpResponse::bad_request(&format!(
+    optional_non_empty_str(obj, field).ok_or_else(|| {
+        HttpResponse::bad_request(&format!(
             "missing or empty required string field: {field}"
-        ))),
-    }
+        ))
+    })
 }
 
 fn require_str<'a>(obj: &'a Map<String, Value>, field: &str) -> Result<&'a str, HttpResponse> {
@@ -139,15 +144,32 @@ fn handle_query(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
         Ok(obj) => obj,
         Err(resp) => return resp,
     };
-    let selector = match require_non_empty_str(&obj, "selector") {
-        Ok(val) => val,
-        Err(resp) => return resp,
-    };
+    let selector = optional_non_empty_str(&obj, "selector");
+    let target = optional_non_empty_str(&obj, "target");
 
-    ctx.log(&format!("bridge op=query selector={selector}"));
+    let mut args = Map::new();
+    if let Some(sel) = selector {
+        args.insert("selector".to_string(), Value::String(sel.to_string()));
+    }
+    if let Some(tgt) = target {
+        args.insert("target".to_string(), Value::String(tgt.to_string()));
+    }
+    if args.is_empty() {
+        return HttpResponse::bad_request(
+            "missing or empty required string field: selector or target",
+        );
+    }
+
+    match (selector, target) {
+        (Some(sel), Some(tgt)) => ctx.log(&format!("bridge op=query selector={sel} target={tgt}")),
+        (Some(sel), None) => ctx.log(&format!("bridge op=query selector={sel}")),
+        (None, Some(tgt)) => ctx.log(&format!("bridge op=query target={tgt}")),
+        (None, None) => unreachable!(),
+    }
+
     match ctx
         .bridge
-        .send_request("query", json!({ "selector": selector }), Some(ctx.timeout))
+        .send_request("query", Value::Object(args), Some(ctx.timeout))
     {
         Ok(reply) if reply.ok => HttpResponse::json(200, "OK", &reply.payload),
         Ok(reply) => map_remote_failure(reply),
@@ -649,5 +671,83 @@ mod tests {
             serde_json::json!("target window 'main' not found")
         );
         handle2.shutdown();
+    }
+
+    #[test]
+    fn query_accepts_selector_or_target_and_rejects_empty_object() {
+        let seen_args: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_for_emit = Arc::clone(&seen_args);
+        let bridge = Arc::new(DevTestBridge::new());
+        let bridge_reply = Arc::clone(&bridge);
+        bridge.set_emitter(Arc::new(move |_event, payload| {
+            let id = payload["id"].as_str().unwrap().to_string();
+            let args = payload["args"].clone();
+            seen_for_emit.lock().unwrap().push(args.clone());
+            let b = Arc::clone(&bridge_reply);
+            thread::spawn(move || {
+                b.report(
+                    &id,
+                    true,
+                    serde_json::json!({
+                        "found": true,
+                        "count": 1,
+                        "items": [{ "testId": "add-menu-claude-agent" }],
+                        "echoArgs": args,
+                    }),
+                );
+            });
+            Ok(())
+        }));
+        bridge.set_ready(true);
+
+        let (handle, token) = start_test_server(bridge, Duration::from_secs(1), None);
+        let port = handle.port();
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/query",
+            Some(r#"{"selector":"[data-testid='sidebar-settings']"}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["found"], serde_json::json!(true));
+        assert_eq!(
+            body["echoArgs"],
+            serde_json::json!({ "selector": "[data-testid='sidebar-settings']" })
+        );
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/query",
+            Some(r#"{"target":"add_menu_claude_agent"}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["found"], serde_json::json!(true));
+        assert_eq!(
+            body["echoArgs"],
+            serde_json::json!({ "target": "add_menu_claude_agent" })
+        );
+
+        let (status, body) = send_http(port, &token, "POST", "/v1/query", Some("{}"));
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], serde_json::json!("bad_request"));
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/query",
+            Some(r#"{"selector":"   ","target":""}"#),
+        );
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], serde_json::json!("bad_request"));
+
+        let recorded = seen_args.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+
+        handle.shutdown();
     }
 }
