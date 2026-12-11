@@ -115,6 +115,7 @@ desktop = [
     "dep:tauri-plugin-single-instance",
 ]
 headless = []
+dev-test-channel = []
 
 [profile.release]
 # This buys nothing, and the premise it was added on was wrong. The original

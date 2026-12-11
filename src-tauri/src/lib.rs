@@ -27,6 +27,8 @@ mod codex_app_server;
 mod codex_auth;
 mod commands;
 mod connection_diagnostics;
+#[cfg(all(feature = "desktop", feature = "dev-test-channel"))]
+mod dev_test_channel;
 mod event_hub;
 mod rate_limit_resume;
 mod host_context;
@@ -201,7 +203,7 @@ fn app_builder(headless: bool) -> tauri::Builder<tauri::Wry> {
             app_cmd::handle_second_instance,
         ));
     }
-    builder
+    builder = builder
         .menu(app_menu::build)
         .on_menu_event(app_menu::handle_event)
         .plugin(tauri_plugin_opener::init())
@@ -224,8 +226,12 @@ fn app_builder(headless: bool) -> tauri::Builder<tauri::Wry> {
         .manage(codex_app_server::CodexAppServerState::default())
         .manage(window_registry::WindowRegistryState::default())
         .manage(app_cmd::WindowOpenState::default())
-        .manage(sidecar::SidecarState::new())
-        .setup(move |app| {
+        .manage(sidecar::SidecarState::new());
+    #[cfg(all(feature = "desktop", feature = "dev-test-channel"))]
+    {
+        builder = builder.manage(dev_test_channel::DevTestChannelState::new());
+    }
+    builder = builder.setup(move |app| {
             if let Some(data_dir) = app_data::app_data_dir_opt(app.handle()) {
                 panic_log::install(data_dir);
             }
@@ -265,10 +271,18 @@ fn app_builder(headless: bool) -> tauri::Builder<tauri::Wry> {
                         }
                     });
                 }
+                #[cfg(all(feature = "desktop", feature = "dev-test-channel"))]
+                dev_test_channel::start(app.handle());
             }
             Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+        });
+    attach_invoke_handler(builder)
+}
+
+#[cfg(feature = "desktop")]
+macro_rules! build_invoke_handler {
+    ($($extra:path),* $(,)?) => {
+        tauri::generate_handler![
             settings::settings_load,
             settings::settings_save,
             settings::settings_get_shell_path,
@@ -502,7 +516,21 @@ fn app_builder(headless: bool) -> tauri::Builder<tauri::Wry> {
             remote_tunnel_cmd::remote_tunnel_ensure,
             remote_tunnel_cmd::remote_tunnel_stop,
             remote_tunnel_cmd::remote_tunnel_status,
-        ])
+            $($extra,)*
+        ]
+    };
+}
+
+#[cfg(all(feature = "desktop", not(feature = "dev-test-channel")))]
+fn attach_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder.invoke_handler(build_invoke_handler![])
+}
+
+#[cfg(all(feature = "desktop", feature = "dev-test-channel"))]
+fn attach_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder.invoke_handler(build_invoke_handler![
+        dev_test_channel::dev_test_channel_report
+    ])
 }
 
 // GUI-free build: serve the RemoteServer on a tauri-free HostContext backed by
