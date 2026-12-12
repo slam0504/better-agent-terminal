@@ -84,6 +84,7 @@ impl HttpRequest {
 pub struct HttpResponse {
     pub status: u16,
     pub reason: &'static str,
+    pub headers: Vec<(String, String)>,
     pub body: String,
 }
 
@@ -92,8 +93,14 @@ impl HttpResponse {
         Self {
             status,
             reason,
+            headers: Vec::new(),
             body: value.to_string(),
         }
+    }
+
+    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
     }
 
     pub fn unauthorized() -> Self {
@@ -421,11 +428,19 @@ fn read_http_request(stream: &mut TcpStream, max_body_bytes: usize) -> ReadReque
 }
 
 fn write_http_response(stream: &mut TcpStream, response: &HttpResponse) -> io::Result<()> {
+    let mut extra_headers = String::new();
+    for (name, value) in &response.headers {
+        extra_headers.push_str(name);
+        extra_headers.push_str(": ");
+        extra_headers.push_str(value);
+        extra_headers.push_str("\r\n");
+    }
     let wire = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n{}",
         response.status,
         response.reason,
         response.body.len(),
+        extra_headers,
         response.body
     );
     stream.write_all(wire.as_bytes())?;

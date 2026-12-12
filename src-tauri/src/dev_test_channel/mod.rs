@@ -251,9 +251,17 @@ pub fn start(app: &tauri::AppHandle) {
         log_channel_message(log_dir_for_routes.as_deref(), msg);
     });
 
+    let app_for_remote = app.clone();
+    let remote_access_provider: routes::RemoteAccessProvider = Arc::new(move || {
+        app_for_remote
+            .try_state::<crate::remote_server::RustRemoteServerState>()
+            .and_then(|remote_state| remote_state.connection_info())
+    });
+
     let route_handler = routes::build_route_handler(routes::RouteContext {
         bridge: state.bridge(),
         windows_provider,
+        remote_access_provider: Some(remote_access_provider),
         timeout: bridge::DEFAULT_BRIDGE_TIMEOUT,
         log_sink: Some(route_log_sink),
     });

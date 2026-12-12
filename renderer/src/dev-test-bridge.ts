@@ -18,6 +18,7 @@ export interface BridgeElement {
   readonly tagName: string
   textContent: string | null
   value?: string
+  selected?: boolean
   disabled?: boolean
   hidden?: boolean
   style?: { display?: string; visibility?: string }
@@ -32,6 +33,7 @@ export interface BridgeWindowView {
   MouseEvent?: typeof MouseEvent
   HTMLInputElement?: typeof HTMLInputElement
   HTMLTextAreaElement?: typeof HTMLTextAreaElement
+  HTMLSelectElement?: typeof HTMLSelectElement
   getComputedStyle?: (el: Element) => { display?: string; visibility?: string }
 }
 
@@ -245,6 +247,47 @@ function setElementValueWithEvents(
   }
 }
 
+function findClosestSelect(el: BridgeElement): BridgeElement | null {
+  let cur: BridgeElement | null | undefined = el.parentElement
+  while (cur) {
+    if (cur.tagName?.toUpperCase() === 'SELECT') {
+      return cur
+    }
+    cur = cur.parentElement
+  }
+  return null
+}
+
+function selectOptionElement(
+  option: BridgeElement,
+  selectEl: BridgeElement,
+  doc: BridgeDocument,
+): void {
+  const optionValue =
+    typeof option.value === 'string'
+      ? option.value
+      : (option.getAttribute('value') ?? option.textContent ?? '')
+
+  const SelectCtor =
+    doc.defaultView?.HTMLSelectElement ??
+    (globalThis as unknown as { HTMLSelectElement?: typeof HTMLSelectElement }).HTMLSelectElement
+  const desc = SelectCtor?.prototype
+    ? Object.getOwnPropertyDescriptor(SelectCtor.prototype, 'value')
+    : undefined
+  if (typeof desc?.set === 'function') {
+    desc.set.call(selectEl, optionValue)
+  } else {
+    selectEl.value = optionValue
+  }
+  option.selected = true
+
+  const EventCtor = doc.defaultView?.Event ?? globalThis.Event
+  if (typeof EventCtor === 'function') {
+    selectEl.dispatchEvent(new EventCtor('input', { bubbles: true, cancelable: true }))
+    selectEl.dispatchEvent(new EventCtor('change', { bubbles: true, cancelable: true }))
+  }
+}
+
 function sanitizeErrorMessage(
   err: unknown,
   isSensitive: boolean,
@@ -366,52 +409,118 @@ export function createDevTestBridge(options: DevTestBridgeOptions): DevTestBridg
           }
 
           case 'click': {
-            if (!targetName) {
-              const selector = typeof args.selector === 'string' ? args.selector.trim() : ''
-              if (!selector) {
-                await safeReport(id, false, { ok: false, error: 'invalid_args' })
-                return
-              }
-              const el = doc.querySelector(selector)
-              if (!el) {
-                await safeReport(id, false, { ok: false, error: 'element_not_found' })
-                return
-              }
-              if (typeof el.click === 'function') {
-                el.click()
-              } else {
-                const EventCtor = doc.defaultView?.MouseEvent ?? doc.defaultView?.Event ?? globalThis.Event
-                if (typeof EventCtor === 'function') {
-                  el.dispatchEvent(new EventCtor('click', { bubbles: true, cancelable: true }))
-                }
-              }
-              await safeReport(id, true, { ok: true })
+            const selector = typeof args.selector === 'string' ? args.selector.trim() : ''
+            const trimmedTarget = targetName.trim()
+            if (!trimmedTarget && !selector) {
+              await safeReport(id, false, {
+                ok: false,
+                error: 'bad_request',
+                message: 'missing target or selector',
+              })
               return
             }
 
-            const resolved = resolveWithRegistry(targetName, doc, resolveTarget)
-            if (!resolved) {
-              await safeReport(id, false, { ok: false, error: 'unknown_target' })
-              return
+            let hasText = false
+            let textFilter = ''
+            if (args.text !== undefined) {
+              if (typeof args.text !== 'string' || args.text.trim().length === 0) {
+                await safeReport(id, false, {
+                  ok: false,
+                  error: 'bad_request',
+                  message: 'invalid text argument',
+                })
+                return
+              }
+              hasText = true
+              textFilter = args.text
             }
-            targetIsSensitive = resolved.sensitive === true
 
-            if (resolved.click) {
-              await resolved.click(resolved.element ?? null)
-              await safeReport(id, true, { ok: true })
+            let nthIndex: number | undefined
+            if (args.nth !== undefined) {
+              if (typeof args.nth !== 'number' || !Number.isInteger(args.nth) || args.nth < 0) {
+                await safeReport(id, false, {
+                  ok: false,
+                  error: 'bad_request',
+                  message: 'invalid nth argument',
+                })
+                return
+              }
+              nthIndex = args.nth
+            }
+
+            let rawCandidates: BridgeElement[] = []
+            if (trimmedTarget) {
+              const resolved = resolveWithRegistry(trimmedTarget, doc, resolveTarget)
+              if (!resolved) {
+                await safeReport(id, false, { ok: false, error: 'unknown_target' })
+                return
+              }
+              targetIsSensitive = resolved.sensitive === true
+              if (resolved.click) {
+                await resolved.click(resolved.element ?? null)
+                await safeReport(id, true, { ok: true })
+                return
+              }
+              rawCandidates = resolved.elements
+                ? resolved.elements
+                : resolved.element
+                  ? [resolved.element]
+                  : []
+            } else {
+              rawCandidates = Array.from(doc.querySelectorAll(selector))
+            }
+
+            let candidates = rawCandidates.filter((el) => isElementVisible(el, doc))
+            if (hasText) {
+              candidates = candidates.filter((el) => (el.textContent ?? '').includes(textFilter))
+            }
+
+            if (candidates.length === 0) {
+              await safeReport(id, false, {
+                ok: false,
+                error: 'not_found',
+                message: 'no matching visible element found',
+              })
               return
             }
-            const el = resolved.element ?? resolved.elements?.[0] ?? null
-            if (!el) {
-              await safeReport(id, false, { ok: false, error: 'element_not_found' })
+
+            let chosen: BridgeElement
+            if (nthIndex !== undefined) {
+              if (nthIndex < 0 || nthIndex >= candidates.length) {
+                await safeReport(id, false, {
+                  ok: false,
+                  error: 'not_found',
+                  message: `nth index ${nthIndex} out of range (${candidates.length} candidates)`,
+                })
+                return
+              }
+              chosen = candidates[nthIndex]
+            } else if (candidates.length > 1) {
+              await safeReport(id, false, {
+                ok: false,
+                error: 'ambiguous',
+                message: `multiple (${candidates.length}) matching visible elements found`,
+              })
               return
+            } else {
+              chosen = candidates[0]
             }
-            if (typeof el.click === 'function') {
-              el.click()
+
+            if (chosen.tagName?.toUpperCase() === 'OPTION') {
+              const selectEl = findClosestSelect(chosen)
+              if (selectEl) {
+                selectOptionElement(chosen, selectEl, doc)
+                await safeReport(id, true, { ok: true })
+                return
+              }
+            }
+
+            if (typeof chosen.click === 'function') {
+              chosen.click()
             } else {
               const EventCtor = doc.defaultView?.MouseEvent ?? doc.defaultView?.Event ?? globalThis.Event
               if (typeof EventCtor === 'function') {
-                el.dispatchEvent(new EventCtor('click', { bubbles: true, cancelable: true }))
+                chosen.dispatchEvent(new EventCtor('click', { bubbles: true, cancelable: true }))
               }
             }
             await safeReport(id, true, { ok: true })

@@ -223,6 +223,7 @@ class StubHTMLTextAreaElement extends StubElement {
 
 class StubHTMLSelectElement extends StubElement {
   private _rawValue = ''
+  nativeSetterCalls = 0
 
   constructor(attrs: Record<string, string> = {}) {
     super('select', attrs)
@@ -233,6 +234,7 @@ class StubHTMLSelectElement extends StubElement {
   }
 
   set value(next: string) {
+    this.nativeSetterCalls += 1
     this._rawValue = String(next)
   }
 }
@@ -252,6 +254,7 @@ function createStubDocument(): {
       Event: StubEvent as unknown as typeof Event,
       HTMLInputElement: StubHTMLInputElement as unknown as typeof HTMLInputElement,
       HTMLTextAreaElement: StubHTMLTextAreaElement as unknown as typeof HTMLTextAreaElement,
+      HTMLSelectElement: StubHTMLSelectElement as unknown as typeof HTMLSelectElement,
     },
     hasFocus: () => true,
     querySelector: (selector: string) => body.querySelector(selector),
@@ -957,5 +960,145 @@ describe('M6 G5 dev-test-targets', () => {
     assert.equal(reports[2]?.ok, true)
     assert.equal(reports[2]?.payload.redacted, true)
     assert.equal(reports[2]?.payload.value, '***')
+  })
+
+  it('click supports text + nth filtering, ambiguous/not_found errors, selector click, and target precedence', async () => {
+    const { doc, root } = createStubDocument()
+
+    const hiddenItem = new StubElement('div', { class: 'profile-item' }, 'Alpha')
+    hiddenItem.style.display = 'none'
+    const itemA = new StubElement('div', { class: 'profile-item' }, 'Alpha')
+    const itemB = new StubElement('div', { class: 'profile-item' }, 'Alpha')
+    const itemC = new StubElement('div', { class: 'profile-item' }, 'Beta Remote')
+    const thumb1 = new StubElement('div', { 'data-thumbnail-id': 't-1' }, 'Session 1')
+    const settingsBtn = new StubElement('button', { 'data-testid': 'sidebar-settings' }, 'Settings')
+
+    root.appendChild(hiddenItem)
+    root.appendChild(itemA)
+    root.appendChild(itemB)
+    root.appendChild(itemC)
+    root.appendChild(thumb1)
+    root.appendChild(settingsBtn)
+
+    const { bridge, reports } = createTestBridge(doc)
+
+    // 1. Multiple visible matches without nth -> ambiguous
+    await bridge.handleRequest({
+      id: 'click-ambig',
+      op: 'click',
+      args: { target: 'profile_row_text', text: 'Alpha' },
+    })
+    assert.equal(reports[0].ok, false)
+    assert.equal(reports[0].payload.error, 'ambiguous')
+    assert.equal(hiddenItem.clickedCount, 0)
+    assert.equal(itemA.clickedCount, 0)
+    assert.equal(itemB.clickedCount, 0)
+
+    // 2. text + nth=1 skips hidden match and clicks second visible match (itemB)
+    await bridge.handleRequest({
+      id: 'click-nth',
+      op: 'click',
+      args: { target: 'profile_row_text', text: 'Alpha', nth: 1 },
+    })
+    assert.equal(reports[1].ok, true)
+    assert.equal(itemA.clickedCount, 0)
+    assert.equal(itemB.clickedCount, 1)
+
+    // 3. Out-of-range nth -> not_found
+    await bridge.handleRequest({
+      id: 'click-nth-oob',
+      op: 'click',
+      args: { target: 'profile_row_text', text: 'Alpha', nth: 2 },
+    })
+    assert.equal(reports[2].ok, false)
+    assert.equal(reports[2].payload.error, 'not_found')
+
+    // 4. Non-matching text -> not_found
+    await bridge.handleRequest({
+      id: 'click-no-text',
+      op: 'click',
+      args: { target: 'profile_row_text', text: 'DoesNotExist' },
+    })
+    assert.equal(reports[3].ok, false)
+    assert.equal(reports[3].payload.error, 'not_found')
+
+    // 5. Direct selector click ([data-thumbnail-id="t-1"])
+    await bridge.handleRequest({
+      id: 'click-thumb',
+      op: 'click',
+      args: { selector: '[data-thumbnail-id="t-1"]' },
+    })
+    assert.equal(reports[4].ok, true)
+    assert.equal(thumb1.clickedCount, 1)
+
+    // 6. Both target and selector provided -> target takes precedence
+    await bridge.handleRequest({
+      id: 'click-precedence',
+      op: 'click',
+      args: { target: 'settings_open', selector: '[data-thumbnail-id="t-1"]' },
+    })
+    assert.equal(reports[5].ok, true)
+    assert.equal(settingsBtn.clickedCount, 1)
+    assert.equal(thumb1.clickedCount, 1)
+  })
+
+  it('click on <select><option> uses native HTMLSelectElement.prototype.value setter and fires input/change events', async () => {
+    const { doc, root } = createStubDocument()
+    const select = new StubHTMLSelectElement({
+      class: 'profile-name-input',
+      'data-testid': 'profiles-remote-select',
+    })
+    const optDefault = new StubElement('option', { value: '' }, 'Select remote profile')
+    const optA = new StubElement('option', { value: 'p1' }, 'Alpha Host')
+    const optB = new StubElement('option', { value: 'p2' }, 'Beta Host')
+    select.appendChild(optDefault)
+    select.appendChild(optA)
+    select.appendChild(optB)
+    root.appendChild(select)
+
+    // Shadow instance value setter like React's value tracker does
+    let instanceShadowCalled = false
+    Object.defineProperty(select, 'value', {
+      configurable: true,
+      get() {
+        return Object.getOwnPropertyDescriptor(StubHTMLSelectElement.prototype, 'value')!.get!.call(this)
+      },
+      set(_v: string) {
+        instanceShadowCalled = true
+      },
+    })
+
+    let selectedRemoteProfileId = ''
+    const seenEvents: Array<{ type: string; bubbles: boolean }> = []
+    root.addEventListener('input', (ev) => {
+      if (ev.target === select) {
+        seenEvents.push({ type: ev.type, bubbles: ev.bubbles })
+      }
+    })
+    root.addEventListener('change', (ev) => {
+      if (ev.target === select) {
+        seenEvents.push({ type: ev.type, bubbles: ev.bubbles })
+        selectedRemoteProfileId = select.value
+      }
+    })
+
+    const { bridge, reports } = createTestBridge(doc)
+
+    await bridge.handleRequest({
+      id: 'click-select-option',
+      op: 'click',
+      args: { target: 'profiles_remote_option', text: 'Beta Host' },
+    })
+
+    assert.equal(reports[0].ok, true)
+    assert.equal(instanceShadowCalled, false, 'must use HTMLSelectElement.prototype.value setter')
+    assert.equal(select.nativeSetterCalls, 1)
+    assert.equal(select.value, 'p2')
+    assert.equal((optB as unknown as { selected?: boolean }).selected, true)
+    assert.equal(selectedRemoteProfileId, 'p2')
+    assert.deepEqual(seenEvents, [
+      { type: 'input', bubbles: true },
+      { type: 'change', bubbles: true },
+    ])
   })
 })

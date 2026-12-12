@@ -3,6 +3,7 @@
 use crate::dev_test_channel::bridge::{BridgeError, BridgeReply, DevTestBridge};
 use crate::dev_test_channel::redact::redact_value_response;
 use crate::dev_test_channel::server::{HttpRequest, HttpResponse, RouteHandler};
+use crate::remote_server::RemoteConnectionInfo;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,11 +18,13 @@ pub struct WindowStatus {
 }
 
 pub type WindowStatusProvider = Arc<dyn Fn() -> Vec<WindowStatus> + Send + Sync>;
+pub type RemoteAccessProvider = Arc<dyn Fn() -> Option<RemoteConnectionInfo> + Send + Sync>;
 pub type RouteLogSink = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub struct RouteContext {
     pub bridge: Arc<DevTestBridge>,
     pub windows_provider: WindowStatusProvider,
+    pub remote_access_provider: Option<RemoteAccessProvider>,
     pub timeout: Duration,
     pub log_sink: Option<RouteLogSink>,
 }
@@ -47,6 +50,59 @@ fn optional_non_empty_str<'a>(obj: &'a Map<String, Value>, field: &str) -> Optio
     obj.get(field)
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
+}
+
+fn optional_string_field<'a>(
+    obj: &'a Map<String, Value>,
+    field: &str,
+) -> Result<Option<&'a str>, HttpResponse> {
+    match obj.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(val)) => {
+            if val.trim().is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(val.as_str()))
+            }
+        }
+        Some(_) => Err(HttpResponse::bad_request(&format!(
+            "invalid non-string field: {field}"
+        ))),
+    }
+}
+
+fn optional_strict_non_empty_str<'a>(
+    obj: &'a Map<String, Value>,
+    field: &str,
+) -> Result<Option<&'a str>, HttpResponse> {
+    match obj.get(field) {
+        None => Ok(None),
+        Some(Value::String(val)) if !val.trim().is_empty() => Ok(Some(val.as_str())),
+        Some(Value::String(_)) => Err(HttpResponse::bad_request(&format!(
+            "empty string field: {field}"
+        ))),
+        Some(_) => Err(HttpResponse::bad_request(&format!(
+            "invalid non-string field: {field}"
+        ))),
+    }
+}
+
+fn optional_non_negative_int(
+    obj: &Map<String, Value>,
+    field: &str,
+) -> Result<Option<u64>, HttpResponse> {
+    match obj.get(field) {
+        None => Ok(None),
+        Some(Value::Number(num)) => match num.as_u64() {
+            Some(val) => Ok(Some(val)),
+            None => Err(HttpResponse::bad_request(&format!(
+                "invalid non-negative integer field: {field}"
+            ))),
+        },
+        Some(_) => Err(HttpResponse::bad_request(&format!(
+            "invalid non-negative integer field: {field}"
+        ))),
+    }
 }
 
 fn require_non_empty_str<'a>(
@@ -157,13 +213,17 @@ fn map_remote_failure(reply: BridgeReply) -> HttpResponse {
     let err_code = body
         .get("error")
         .and_then(Value::as_str)
+        .or_else(|| body.get("code").and_then(Value::as_str))
         .unwrap_or("bridge_error")
         .to_string();
     body.entry("error".to_string())
         .or_insert_with(|| Value::String(err_code.clone()));
 
     let (status, reason) = match err_code.as_str() {
-        "unknown_target" | "invalid_target" | "bad_request" => (400, "Bad Request"),
+        "unknown_target" | "invalid_target" | "bad_request" | "ambiguous" | "invalid_args" => {
+            (400, "Bad Request")
+        }
+        "not_found" | "element_not_found" => (404, "Not Found"),
         _ => (502, "Bad Gateway"),
     };
     HttpResponse::json(status, reason, &Value::Object(body))
@@ -263,7 +323,24 @@ fn handle_click(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
         Ok(label) => label,
         Err(resp) => return resp,
     };
-    let target = match require_non_empty_str(&obj, "target") {
+    let target = match optional_string_field(&obj, "target") {
+        Ok(val) => val,
+        Err(resp) => return resp,
+    };
+    let selector = match optional_string_field(&obj, "selector") {
+        Ok(val) => val,
+        Err(resp) => return resp,
+    };
+    if target.is_none() && selector.is_none() {
+        return HttpResponse::bad_request(
+            "missing or empty required string field: target or selector",
+        );
+    }
+    let text = match optional_strict_non_empty_str(&obj, "text") {
+        Ok(val) => val,
+        Err(resp) => return resp,
+    };
+    let nth = match optional_non_negative_int(&obj, "nth") {
         Ok(val) => val,
         Err(resp) => return resp,
     };
@@ -271,11 +348,32 @@ fn handle_click(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
         return resp;
     }
 
-    ctx.log(&format!("bridge op=click window={window_label} target={target}"));
+    let mut args = Map::new();
+    if let Some(tgt) = target {
+        args.insert("target".to_string(), Value::String(tgt.to_string()));
+    }
+    if let Some(sel) = selector {
+        args.insert("selector".to_string(), Value::String(sel.to_string()));
+    }
+    if let Some(t) = text {
+        args.insert("text".to_string(), Value::String(t.to_string()));
+    }
+    if let Some(n) = nth {
+        args.insert("nth".to_string(), Value::Number(n.into()));
+    }
+
+    // Never log raw text or selector values.
+    let target_desc = target.unwrap_or("[none]");
+    ctx.log(&format!(
+        "bridge op=click window={window_label} target={target_desc} has_selector={} has_text={} has_nth={}",
+        selector.is_some(),
+        text.is_some(),
+        nth.is_some(),
+    ));
     match ctx.bridge.send_request_to(
         window_label,
         "click",
-        json!({ "target": target }),
+        Value::Object(args),
         Some(ctx.timeout),
     ) {
         Ok(reply) if reply.ok => HttpResponse::json(200, "OK", &reply.payload),
@@ -361,11 +459,81 @@ fn handle_get_value(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
     }
 }
 
+fn percent_encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                out.push('%');
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                out.push(HEX[(byte >> 4) as usize] as char);
+                out.push(HEX[(byte & 0x0f) as usize] as char);
+            }
+        }
+    }
+    out
+}
+
+fn build_remote_connection_url(info: &RemoteConnectionInfo) -> String {
+    let raw_host = match info.bound_host.trim() {
+        "" | "0.0.0.0" | "::" => "127.0.0.1",
+        other => other,
+    };
+    let formatted_host = if raw_host.contains(':') && !raw_host.starts_with('[') {
+        format!("[{raw_host}]")
+    } else {
+        raw_host.to_string()
+    };
+    format!(
+        "wss://{formatted_host}:{}?token={}&fp={}",
+        info.port,
+        percent_encode_query_value(&info.token),
+        percent_encode_query_value(&info.fingerprint),
+    )
+}
+
+fn handle_remote_access_handoff(ctx: &RouteContext) -> HttpResponse {
+    let info = ctx
+        .remote_access_provider
+        .as_ref()
+        .and_then(|provider| provider());
+    match info {
+        Some(info) => {
+            let connection_url = build_remote_connection_url(&info);
+            HttpResponse::json(
+                200,
+                "OK",
+                &json!({
+                    "running": true,
+                    "port": info.port,
+                    "token": info.token,
+                    "fingerprint": info.fingerprint,
+                    "connectionUrl": connection_url,
+                }),
+            )
+            .with_header("Cache-Control", "no-store")
+        }
+        None => HttpResponse::json(
+            503,
+            "Service Unavailable",
+            &json!({
+                "error": "remote_server_not_running",
+                "message": "remote access server is not running",
+            }),
+        )
+        .with_header("Cache-Control", "no-store"),
+    }
+}
+
 pub fn build_route_handler(ctx: RouteContext) -> RouteHandler {
     let ctx = Arc::new(ctx);
     Arc::new(move |req: &HttpRequest| -> Option<HttpResponse> {
         match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/v1/status") => Some(handle_status(&ctx, req)),
+            ("GET", "/v1/remote-access-handoff") => Some(handle_remote_access_handoff(&ctx)),
             ("POST", "/v1/query") => Some(handle_query(&ctx, req)),
             ("POST", "/v1/click") => Some(handle_click(&ctx, req)),
             ("POST", "/v1/set-value") => Some(handle_set_value(&ctx, req)),
@@ -386,16 +554,20 @@ mod tests {
     use std::sync::Mutex;
     use std::thread;
 
-    fn send_http(
+    fn send_http_full(
         port: u16,
-        token: &str,
+        token: Option<&str>,
         method: &str,
         path: &str,
         body: Option<&str>,
-    ) -> (u16, serde_json::Value) {
+    ) -> (u16, std::collections::HashMap<String, String>, serde_json::Value) {
         let payload = body.unwrap_or("");
+        let auth_line = match token {
+            Some(tok) => format!("Authorization: Bearer {tok}\r\n"),
+            None => String::new(),
+        };
         let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth_line}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
             payload.len()
         );
         let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
@@ -408,18 +580,53 @@ mod tests {
         let mut buf = Vec::new();
         let _ = stream.read_to_end(&mut buf);
         let text = String::from_utf8_lossy(&buf);
-        let status = text
-            .lines()
+        let (raw_head, raw_body) = text.split_once("\r\n\r\n").unwrap_or((text.as_ref(), "{}"));
+        let mut lines = raw_head.split("\r\n");
+        let status = lines
             .next()
             .and_then(|l| l.split_whitespace().nth(1))
             .and_then(|c| c.parse::<u16>().ok())
             .unwrap_or(0);
-        let raw_body = text
-            .split_once("\r\n\r\n")
-            .map(|(_, b)| b)
-            .unwrap_or("{}");
+        let mut headers = std::collections::HashMap::new();
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            }
+        }
         let json = serde_json::from_str(raw_body).unwrap_or_else(|_| serde_json::json!({}));
+        (status, headers, json)
+    }
+
+    fn send_http(
+        port: u16,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> (u16, serde_json::Value) {
+        let (status, _, json) = send_http_full(port, Some(token), method, path, body);
         (status, json)
+    }
+
+    fn start_test_server_with_providers(
+        bridge: Arc<DevTestBridge>,
+        timeout: Duration,
+        log_sink: Option<RouteLogSink>,
+        windows_provider: WindowStatusProvider,
+        remote_access_provider: Option<RemoteAccessProvider>,
+    ) -> (crate::dev_test_channel::server::ServerHandle, String) {
+        let token = generate_token();
+        let handler = build_route_handler(RouteContext {
+            bridge: Arc::clone(&bridge),
+            windows_provider,
+            remote_access_provider,
+            timeout,
+            log_sink,
+        });
+        let mut config = ServerConfig::new(token.clone(), bridge.bridge_ready_flag());
+        config.route_handler = Some(handler);
+        let handle = start_server(config).expect("start test server");
+        (handle, token)
     }
 
     fn start_test_server_with_windows(
@@ -428,17 +635,7 @@ mod tests {
         log_sink: Option<RouteLogSink>,
         windows_provider: WindowStatusProvider,
     ) -> (crate::dev_test_channel::server::ServerHandle, String) {
-        let token = generate_token();
-        let handler = build_route_handler(RouteContext {
-            bridge: Arc::clone(&bridge),
-            windows_provider,
-            timeout,
-            log_sink,
-        });
-        let mut config = ServerConfig::new(token.clone(), bridge.bridge_ready_flag());
-        config.route_handler = Some(handler);
-        let handle = start_server(config).expect("start test server");
-        (handle, token)
+        start_test_server_with_providers(bridge, timeout, log_sink, windows_provider, None)
     }
 
     fn start_test_server(
@@ -1001,6 +1198,322 @@ mod tests {
                 ("win-2".to_string(), "get-value".to_string()),
             ]
         );
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn click_validation_precedence_and_bridge_error_mapping() {
+        let seen_args: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_for_emit = Arc::clone(&seen_args);
+        let bridge = Arc::new(DevTestBridge::new());
+        let bridge_reply = Arc::clone(&bridge);
+
+        bridge.set_emitter(Arc::new(move |_win, payload| {
+            let id = payload["id"].as_str().unwrap().to_string();
+            let args = payload["args"].clone();
+            seen_for_emit.lock().unwrap().push(args.clone());
+            let b = Arc::clone(&bridge_reply);
+            thread::spawn(move || {
+                match args.get("target").and_then(Value::as_str) {
+                    Some("missing_elem") => {
+                        b.report(
+                            &id,
+                            false,
+                            serde_json::json!({ "ok": false, "error": "not_found", "message": "not found" }),
+                        );
+                    }
+                    Some("multi_elem") => {
+                        b.report(
+                            &id,
+                            false,
+                            serde_json::json!({ "ok": false, "error": "ambiguous", "message": "multiple matched" }),
+                        );
+                    }
+                    Some("bad_elem") => {
+                        b.report(
+                            &id,
+                            false,
+                            serde_json::json!({ "ok": false, "error": "bad_request", "message": "bad args" }),
+                        );
+                    }
+                    _ => {
+                        b.report(&id, true, serde_json::json!({ "ok": true }));
+                    }
+                }
+            });
+            Ok(())
+        }));
+        bridge.set_ready(true);
+
+        let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+        let logs_sink = Arc::clone(&logs);
+        let (handle, token) = start_test_server(
+            bridge,
+            Duration::from_secs(2),
+            Some(Arc::new(move |msg: &str| {
+                logs_sink.lock().unwrap().push(msg.to_string());
+            })),
+        );
+        let port = handle.port();
+
+        // Missing or empty target/selector -> 400
+        for bad_body in [
+            r#"{}"#,
+            r#"{"target":"","selector":"   "}"#,
+            r#"{"target":123}"#,
+            r#"{"selector":false}"#,
+            r#"{"target":"settings_open","text":""}"#,
+            r#"{"target":"settings_open","text":"   "}"#,
+            r#"{"target":"settings_open","text":42}"#,
+            r#"{"target":"settings_open","text":null}"#,
+            r#"{"target":"settings_open","nth":-1}"#,
+            r#"{"target":"settings_open","nth":1.5}"#,
+            r#"{"target":"settings_open","nth":1.0}"#,
+            r#"{"target":"settings_open","nth":true}"#,
+            r#"{"target":"settings_open","nth":"0"}"#,
+            r#"{"target":"settings_open","nth":null}"#,
+        ] {
+            let (status, body) = send_http(port, &token, "POST", "/v1/click", Some(bad_body));
+            assert_eq!(
+                status, 400,
+                "expected 400 for {bad_body}, got {status} ({body})"
+            );
+            assert_eq!(body["error"], serde_json::json!("bad_request"));
+        }
+
+        // Valid selector + text + nth=0 forwards accurately
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"selector":"[data-thumbnail-id='t-1']","text":"Session 1","nth":0}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], serde_json::json!(true));
+
+        // Both target and selector provided: forwards target (and selector)
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"target":"settings_open","selector":".ignored"}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], serde_json::json!(true));
+
+        // Bridge error mapping: not_found -> 404, ambiguous -> 400, bad_request -> 400
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"target":"missing_elem"}"#),
+        );
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], serde_json::json!("not_found"));
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"target":"multi_elem"}"#),
+        );
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], serde_json::json!("ambiguous"));
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"target":"bad_elem"}"#),
+        );
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], serde_json::json!("bad_request"));
+
+        let recorded = seen_args.lock().unwrap();
+        assert_eq!(
+            recorded[0],
+            serde_json::json!({
+                "selector": "[data-thumbnail-id='t-1']",
+                "text": "Session 1",
+                "nth": 0,
+            })
+        );
+        assert_eq!(recorded[1]["target"], serde_json::json!("settings_open"));
+
+        // Logs must never contain raw text or selector values
+        let captured = logs.lock().unwrap();
+        assert!(captured.iter().all(|l| !l.contains("Session 1")));
+        assert!(captured.iter().all(|l| !l.contains("t-1")));
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn remote_access_handoff_auth_states_rotation_headers_and_redaction() {
+        let bridge = Arc::new(DevTestBridge::new());
+        let bridge_reply = Arc::clone(&bridge);
+        bridge.set_emitter(Arc::new(move |_win, payload| {
+            let id = payload["id"].as_str().unwrap().to_string();
+            let b = Arc::clone(&bridge_reply);
+            thread::spawn(move || {
+                b.report(
+                    &id,
+                    true,
+                    serde_json::json!({ "value": "should_stay_redacted" }),
+                );
+            });
+            Ok(())
+        }));
+        bridge.set_ready(true);
+
+        let remote_info_slot: Arc<Mutex<Option<RemoteConnectionInfo>>> = Arc::new(Mutex::new(None));
+        let remote_slot_for_provider = Arc::clone(&remote_info_slot);
+        let remote_provider: RemoteAccessProvider =
+            Arc::new(move || remote_slot_for_provider.lock().unwrap().clone());
+
+        let windows_provider: WindowStatusProvider = Arc::new(move || {
+            vec![WindowStatus {
+                label: "main".to_string(),
+                title: Some("Main".to_string()),
+                focused: true,
+                bridge_ready: true,
+            }]
+        });
+
+        let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+        let logs_sink = Arc::clone(&logs);
+
+        let (handle, token) = start_test_server_with_providers(
+            bridge,
+            Duration::from_secs(2),
+            Some(Arc::new(move |msg: &str| {
+                logs_sink.lock().unwrap().push(msg.to_string());
+            })),
+            windows_provider,
+            Some(remote_provider),
+        );
+        let port = handle.port();
+
+        // 1. Unauthenticated -> 401
+        let (status, _, body) = send_http_full(port, None, "GET", "/v1/remote-access-handoff", None);
+        assert_eq!(status, 401);
+        assert_eq!(body["error"], serde_json::json!("unauthorized"));
+
+        // 2. Remote server not running -> 503 with Cache-Control: no-store
+        let (status, headers, body) = send_http_full(
+            port,
+            Some(&token),
+            "GET",
+            "/v1/remote-access-handoff",
+            None,
+        );
+        assert_eq!(status, 503);
+        assert_eq!(
+            headers.get("cache-control").map(String::as_str),
+            Some("no-store")
+        );
+        assert_eq!(body["error"], serde_json::json!("remote_server_not_running"));
+
+        // 3. Running -> 200 with Cache-Control: no-store & connectionUrl
+        let first_secret = "tok_first_secret_111";
+        let fp = "AA:BB:CC:DD";
+        *remote_info_slot.lock().unwrap() = Some(RemoteConnectionInfo {
+            port: 19876,
+            token: first_secret.to_string(),
+            fingerprint: fp.to_string(),
+            bound_host: "127.0.0.1".to_string(),
+        });
+        let (status, headers, body) = send_http_full(
+            port,
+            Some(&token),
+            "GET",
+            "/v1/remote-access-handoff",
+            None,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(
+            headers.get("cache-control").map(String::as_str),
+            Some("no-store")
+        );
+        assert_eq!(body["running"], serde_json::json!(true));
+        assert_eq!(body["port"], serde_json::json!(19876));
+        assert_eq!(body["token"], serde_json::json!(first_secret));
+        assert_eq!(body["fingerprint"], serde_json::json!(fp));
+        assert_eq!(
+            body["connectionUrl"],
+            serde_json::json!("wss://127.0.0.1:19876?token=tok_first_secret_111&fp=AA%3ABB%3ACC%3ADD")
+        );
+
+        // 4. Token rotation reflects immediately
+        let rotated_secret = "tok_rotated_secret_222";
+        *remote_info_slot.lock().unwrap() = Some(RemoteConnectionInfo {
+            port: 19876,
+            token: rotated_secret.to_string(),
+            fingerprint: fp.to_string(),
+            bound_host: "0.0.0.0".to_string(),
+        });
+        let (status, headers, body) = send_http_full(
+            port,
+            Some(&token),
+            "GET",
+            "/v1/remote-access-handoff",
+            None,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(
+            headers.get("cache-control").map(String::as_str),
+            Some("no-store")
+        );
+        assert_eq!(body["token"], serde_json::json!(rotated_secret));
+        assert_eq!(
+            body["connectionUrl"],
+            serde_json::json!("wss://127.0.0.1:19876?token=tok_rotated_secret_222&fp=AA%3ABB%3ACC%3ADD")
+        );
+
+        // 5. Stopping server returns 503 immediately
+        *remote_info_slot.lock().unwrap() = None;
+        let (status, headers, body) = send_http_full(
+            port,
+            Some(&token),
+            "GET",
+            "/v1/remote-access-handoff",
+            None,
+        );
+        assert_eq!(status, 503);
+        assert_eq!(
+            headers.get("cache-control").map(String::as_str),
+            Some("no-store")
+        );
+        assert_eq!(body["error"], serde_json::json!("remote_server_not_running"));
+
+        // 6. POST /v1/get-value still redacts settings_token_field
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/get-value",
+            Some(r#"{"target":"settings_token_field"}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(
+            body,
+            serde_json::json!({ "redacted": true, "value": "***" })
+        );
+
+        // 7. Zero secrets ever written to logs
+        let captured = logs.lock().unwrap();
+        for line in captured.iter() {
+            assert!(!line.contains(first_secret));
+            assert!(!line.contains(rotated_secret));
+            assert!(!line.contains(fp));
+            assert!(!line.contains("wss://"));
+        }
 
         handle.shutdown();
     }
