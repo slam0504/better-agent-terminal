@@ -757,9 +757,29 @@ describe('M6 G5 dev-test-targets', () => {
       args: { target: 'claude-send' },
     })
     assert.equal(reports[1].ok, false)
-    assert.match(String(reports[1].payload.error ?? ''), /ambiguous_target/)
+    assert.equal(reports[1].payload.error, 'ambiguous')
+    assert.match(String(reports[1].payload.message ?? ''), /ambiguous_target/)
     assert.equal(send1.clickedCount, 0)
     assert.equal(send2.clickedCount, 0)
+
+    // With nth / text filtering, session-scoped target selects the requested visible candidate
+    await bridge.handleRequest({
+      id: 'req-session-nth-0',
+      op: 'click',
+      args: { target: 'claude-send', nth: 0 },
+    })
+    assert.equal(reports[2].ok, true)
+    assert.equal(send1.clickedCount, 1)
+    assert.equal(send2.clickedCount, 0)
+
+    await bridge.handleRequest({
+      id: 'req-session-text-nth-1',
+      op: 'click',
+      args: { target: 'claude-send', text: '▶', nth: 1 },
+    })
+    assert.equal(reports[3].ok, true)
+    assert.equal(send1.clickedCount, 1)
+    assert.equal(send2.clickedCount, 1)
   })
 
   it('panel_state provider reports active panel/view state cleanly across overlays and main views', async () => {

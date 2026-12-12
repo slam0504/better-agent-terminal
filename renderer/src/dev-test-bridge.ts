@@ -456,9 +456,18 @@ export function createDevTestBridge(options: DevTestBridgeOptions): DevTestBridg
                 return
               }
               targetIsSensitive = resolved.sensitive === true
-              if (resolved.click) {
-                await resolved.click(resolved.element ?? null)
-                await safeReport(id, true, { ok: true })
+              if (resolved.click && !hasText && nthIndex === undefined) {
+                try {
+                  await resolved.click(resolved.element ?? null)
+                  await safeReport(id, true, { ok: true })
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err)
+                  if (msg.startsWith('ambiguous_target')) {
+                    await safeReport(id, false, { ok: false, error: 'ambiguous', message: msg })
+                  } else {
+                    throw err
+                  }
+                }
                 return
               }
               rawCandidates = resolved.elements

@@ -223,6 +223,7 @@ fn map_remote_failure(reply: BridgeReply) -> HttpResponse {
         "unknown_target" | "invalid_target" | "bad_request" | "ambiguous" | "invalid_args" => {
             (400, "Bad Request")
         }
+        e if e.starts_with("ambiguous_target") => (400, "Bad Request"),
         "not_found" | "element_not_found" => (404, "Not Found"),
         _ => (502, "Bad Gateway"),
     };
