@@ -77,7 +77,7 @@ fn optional_strict_non_empty_str<'a>(
 ) -> Result<Option<&'a str>, HttpResponse> {
     match obj.get(field) {
         None => Ok(None),
-        Some(Value::String(val)) if !val.trim().is_empty() => Ok(Some(val.as_str())),
+        Some(Value::String(val)) if !val.is_empty() => Ok(Some(val.as_str())),
         Some(Value::String(_)) => Err(HttpResponse::bad_request(&format!(
             "empty string field: {field}"
         ))),
@@ -1670,7 +1670,6 @@ mod tests {
             r#"{"target":123}"#,
             r#"{"selector":false}"#,
             r#"{"target":"settings_open","text":""}"#,
-            r#"{"target":"settings_open","text":"   "}"#,
             r#"{"target":"settings_open","text":42}"#,
             r#"{"target":"settings_open","text":null}"#,
             r#"{"target":"settings_open","nth":-1}"#,
@@ -1688,13 +1687,23 @@ mod tests {
             assert_eq!(body["error"], serde_json::json!("bad_request"));
         }
 
-        // Valid selector + text + nth=0 forwards accurately
+        // Valid selector + text + nth=0 forwards accurately (including whitespace-only non-empty text)
         let (status, body) = send_http(
             port,
             &token,
             "POST",
             "/v1/click",
             Some(r#"{"selector":"[data-thumbnail-id='t-1']","text":"Session 1","nth":0}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], serde_json::json!(true));
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"target":"settings_open","text":" "}"#),
         );
         assert_eq!(status, 200);
         assert_eq!(body["ok"], serde_json::json!(true));

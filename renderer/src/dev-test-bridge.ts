@@ -423,7 +423,7 @@ export function createDevTestBridge(options: DevTestBridgeOptions): DevTestBridg
             let hasText = false
             let textFilter = ''
             if (args.text !== undefined) {
-              if (typeof args.text !== 'string' || args.text.trim().length === 0) {
+              if (typeof args.text !== 'string' || args.text.length === 0) {
                 await safeReport(id, false, {
                   ok: false,
                   error: 'bad_request',
