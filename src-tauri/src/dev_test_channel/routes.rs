@@ -290,7 +290,7 @@ fn handle_status(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
                 )
             }
             Ok(reply) => map_remote_failure(reply),
-            Err(BridgeError::NotReady) => {
+            Err(err @ (BridgeError::NotReady | BridgeError::Unavailable)) => {
                 let latest_windows = (ctx.windows_provider)();
                 if latest_windows.iter().any(|w| w.bridge_ready) || ctx.bridge.is_ready() {
                     HttpResponse::json(
@@ -302,7 +302,7 @@ fn handle_status(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
                         }),
                     )
                 } else {
-                    map_bridge_error(BridgeError::NotReady)
+                    map_bridge_error(err)
                 }
             }
             Err(err) => map_bridge_error(err),
@@ -1342,6 +1342,112 @@ mod tests {
         assert_eq!(body["windows"][0]["label"], serde_json::json!("win-2"));
         assert_eq!(body["windows"][0]["bridgeReady"], serde_json::json!(true));
 
+        let (status, body) = send_http(port, &token, "GET", "/v1/status?window=main", None);
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], serde_json::json!("window_not_found"));
+
+        let (status, body) = send_http(port, &token, "GET", "/v1/status?window=win-2", None);
+        assert_eq!(status, 200);
+        assert_eq!(body["panel"]["window"], serde_json::json!("win-2"));
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn general_status_recovers_when_main_reloads_or_closes_mid_flight() {
+        let bridge = Arc::new(DevTestBridge::new());
+        let windows_list = Arc::new(Mutex::new(vec![
+            ("main".to_string(), Some("Main Win".to_string()), true),
+            ("win-2".to_string(), Some("Secondary Win".to_string()), false),
+        ]));
+        let mode = Arc::new(Mutex::new("reload"));
+        let bridge_for_emit = Arc::clone(&bridge);
+        let windows_for_emit = Arc::clone(&windows_list);
+        let mode_for_emit = Arc::clone(&mode);
+
+        bridge.set_emitter(Arc::new(move |window_label, payload| {
+            let id = payload["id"].as_str().unwrap().to_string();
+            let win = window_label.to_string();
+            let b = Arc::clone(&bridge_for_emit);
+            let wl = Arc::clone(&windows_for_emit);
+            let m = *mode_for_emit.lock().unwrap();
+            thread::spawn(move || {
+                if win == "main" {
+                    match m {
+                        "reload" => {
+                            b.mark_window_reloading("main");
+                        }
+                        "close" => {
+                            b.mark_window_closed("main");
+                            wl.lock().unwrap().retain(|(label, _, _)| label != "main");
+                        }
+                        _ => {}
+                    }
+                } else {
+                    b.report_from_window(
+                        &win,
+                        &id,
+                        true,
+                        serde_json::json!({ "panel": { "window": win } }),
+                    );
+                }
+            });
+            Ok(())
+        }));
+
+        bridge.mark_ready("main");
+        bridge.mark_ready("win-2");
+
+        let windows_for_provider = Arc::clone(&windows_list);
+        let bridge_for_provider = Arc::clone(&bridge);
+        let windows_provider: WindowStatusProvider = Arc::new(move || {
+            windows_for_provider
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(label, title, focused)| WindowStatus {
+                    label: label.clone(),
+                    title: title.clone(),
+                    focused: *focused,
+                    bridge_ready: bridge_for_provider.is_window_ready(label),
+                })
+                .collect()
+        });
+
+        let (handle, token) = start_test_server_with_windows(
+            Arc::clone(&bridge),
+            Duration::from_secs(2),
+            None,
+            windows_provider,
+        );
+        let port = handle.port();
+
+        // 1) In-flight reload on main during general GET /v1/status -> 200 with win-2 ready & panel=null
+        *mode.lock().unwrap() = "reload";
+        let (status, body) = send_http(port, &token, "GET", "/v1/status", None);
+        assert_eq!(status, 200);
+        assert_eq!(body["panel"], Value::Null);
+        assert_eq!(body["windows"][0]["label"], serde_json::json!("main"));
+        assert_eq!(body["windows"][0]["bridgeReady"], serde_json::json!(false));
+        assert_eq!(body["windows"][1]["label"], serde_json::json!("win-2"));
+        assert_eq!(body["windows"][1]["bridgeReady"], serde_json::json!(true));
+
+        // Explicit ?window=main still returns 503 bridge_unavailable
+        let (status, body) = send_http(port, &token, "GET", "/v1/status?window=main", None);
+        assert_eq!(status, 503);
+        assert_eq!(body["error"], serde_json::json!("bridge_unavailable"));
+
+        // 2) Re-ready main, then in-flight close on main during general GET /v1/status -> 200 listing win-2
+        bridge.mark_ready("main");
+        *mode.lock().unwrap() = "close";
+        let (status, body) = send_http(port, &token, "GET", "/v1/status", None);
+        assert_eq!(status, 200);
+        assert_eq!(body["panel"], Value::Null);
+        assert_eq!(body["windows"].as_array().unwrap().len(), 1);
+        assert_eq!(body["windows"][0]["label"], serde_json::json!("win-2"));
+        assert_eq!(body["windows"][0]["bridgeReady"], serde_json::json!(true));
+
+        // Explicit ?window=main returns 404 window_not_found, ?window=win-2 returns 200
         let (status, body) = send_http(port, &token, "GET", "/v1/status?window=main", None);
         assert_eq!(status, 404);
         assert_eq!(body["error"], serde_json::json!("window_not_found"));
