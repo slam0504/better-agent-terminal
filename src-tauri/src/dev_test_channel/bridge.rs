@@ -36,11 +36,19 @@ struct PendingRequest {
     tx: mpsc::Sender<Result<BridgeReply, BridgeError>>,
 }
 
+struct BridgeState {
+    ready_windows: HashSet<String>,
+    pending: HashMap<String, PendingRequest>,
+}
+
 pub struct DevTestBridge {
-    ready_windows: RwLock<HashSet<String>>,
+    /// Serializes window lifecycle cancellation (`write`) against request
+    /// dispatch (`read`: readiness check -> pending insert -> emitter call)
+    /// so a cancelled request can never be emitted to a reloaded page.
+    dispatch_gate: RwLock<()>,
+    state: Mutex<BridgeState>,
     main_ready: Arc<AtomicBool>,
     next_id: AtomicU64,
-    pending: Mutex<HashMap<String, PendingRequest>>,
     emitter: RwLock<Option<RequestEmitter>>,
     default_timeout: Duration,
 }
@@ -54,10 +62,13 @@ impl Default for DevTestBridge {
 impl DevTestBridge {
     pub fn new() -> Self {
         Self {
-            ready_windows: RwLock::new(HashSet::new()),
+            dispatch_gate: RwLock::new(()),
+            state: Mutex::new(BridgeState {
+                ready_windows: HashSet::new(),
+                pending: HashMap::new(),
+            }),
             main_ready: Arc::new(AtomicBool::new(false)),
             next_id: AtomicU64::new(0),
-            pending: Mutex::new(HashMap::new()),
             emitter: RwLock::new(None),
             default_timeout: DEFAULT_BRIDGE_TIMEOUT,
         }
@@ -80,9 +91,10 @@ impl DevTestBridge {
     }
 
     pub fn is_window_ready(&self, label: &str) -> bool {
-        self.ready_windows
-            .read()
+        self.state
+            .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .ready_windows
             .contains(label)
     }
 
@@ -91,11 +103,8 @@ impl DevTestBridge {
     }
 
     pub fn mark_ready(&self, label: &str) {
-        let mut guard = self
-            .ready_windows
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
-        guard.insert(label.to_string());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.ready_windows.insert(label.to_string());
         if label == "main" {
             self.main_ready.store(true, Ordering::SeqCst);
         }
@@ -105,37 +114,35 @@ impl DevTestBridge {
         if ready {
             self.mark_ready("main");
         } else {
-            let mut guard = self
-                .ready_windows
-                .write()
-                .unwrap_or_else(|e| e.into_inner());
-            guard.remove("main");
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.ready_windows.remove("main");
             self.main_ready.store(false, Ordering::SeqCst);
         }
     }
 
     fn clear_window_and_fail_pending(&self, label: &str) {
-        {
-            let mut guard = self
-                .ready_windows
-                .write()
-                .unwrap_or_else(|e| e.into_inner());
-            guard.remove(label);
+        // Hold write lock on dispatch_gate so no concurrent send_request_to can
+        // emit an event after this cancellation clears readiness + pending.
+        let _gate = self
+            .dispatch_gate
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+
+        let senders: Vec<_> = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.ready_windows.remove(label);
             if label == "main" {
                 self.main_ready.store(false, Ordering::SeqCst);
             }
-        }
-
-        let senders: Vec<_> = {
-            let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            let matching_ids: Vec<String> = map
+            let matching_ids: Vec<String> = state
+                .pending
                 .iter()
                 .filter(|(_, entry)| entry.expected_window_label == label)
                 .map(|(id, _)| id.clone())
                 .collect();
             matching_ids
                 .into_iter()
-                .filter_map(|id| map.remove(&id).map(|entry| entry.tx))
+                .filter_map(|id| state.pending.remove(&id).map(|entry| entry.tx))
                 .collect()
         };
 
@@ -154,9 +161,10 @@ impl DevTestBridge {
 
     #[allow(dead_code)]
     pub fn pending_count(&self) -> usize {
-        self.pending
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .pending
             .len()
     }
 
@@ -169,10 +177,10 @@ impl DevTestBridge {
         response: BridgeResponse,
     ) -> bool {
         let sender = {
-            let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            match map.get(id) {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            match state.pending.get(id) {
                 Some(entry) if entry.expected_window_label == source_label => {
-                    map.remove(id).map(|entry| entry.tx)
+                    state.pending.remove(id).map(|entry| entry.tx)
                 }
                 Some(_) | None => return false,
             }
@@ -202,11 +210,8 @@ impl DevTestBridge {
             if ok {
                 self.mark_ready(source_label);
             } else {
-                let mut guard = self
-                    .ready_windows
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner());
-                guard.remove(source_label);
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.ready_windows.remove(source_label);
                 if source_label == "main" {
                     self.main_ready.store(false, Ordering::SeqCst);
                 }
@@ -232,10 +237,6 @@ impl DevTestBridge {
         args: serde_json::Value,
         timeout: Option<Duration>,
     ) -> Result<BridgeReply, BridgeError> {
-        if !self.is_window_ready(window_label) {
-            return Err(BridgeError::NotReady);
-        }
-
         let emitter = {
             let guard = self.emitter.read().unwrap_or_else(|e| e.into_inner());
             match guard.as_ref() {
@@ -250,32 +251,38 @@ impl DevTestBridge {
 
         let (tx, rx) = mpsc::channel();
         {
-            let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            map.insert(
-                id.clone(),
-                PendingRequest {
-                    expected_window_label: window_label.to_string(),
-                    tx,
-                },
-            );
-        }
+            // Hold dispatch_gate.read() across readiness check, pending insert,
+            // and emitter() so reload/close cancellation cannot interleave
+            // between readiness check and event emission.
+            let _gate = self
+                .dispatch_gate
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !state.ready_windows.contains(window_label) {
+                    return Err(BridgeError::NotReady);
+                }
+                state.pending.insert(
+                    id.clone(),
+                    PendingRequest {
+                        expected_window_label: window_label.to_string(),
+                        tx,
+                    },
+                );
+            }
 
-        if !self.is_window_ready(window_label) {
-            let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            map.remove(&id);
-            return Err(BridgeError::NotReady);
-        }
+            let event_payload = serde_json::json!({
+                "id": id,
+                "op": op,
+                "args": args,
+            });
 
-        let event_payload = serde_json::json!({
-            "id": id,
-            "op": op,
-            "args": args,
-        });
-
-        if let Err(err) = emitter(window_label, event_payload) {
-            let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            map.remove(&id);
-            return Err(BridgeError::EmitFailed(err));
+            if let Err(err) = emitter(window_label, event_payload) {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.pending.remove(&id);
+                return Err(BridgeError::EmitFailed(err));
+            }
         }
 
         let wait = timeout.unwrap_or(self.default_timeout);
@@ -283,13 +290,13 @@ impl DevTestBridge {
             Ok(Ok(reply)) => Ok(reply),
             Ok(Err(err)) => Err(err),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-                map.remove(&id);
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.pending.remove(&id);
                 Err(BridgeError::Timeout)
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-                map.remove(&id);
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.pending.remove(&id);
                 Err(BridgeError::Unavailable)
             }
         }
@@ -675,5 +682,90 @@ mod tests {
             true,
             serde_json::json!({ "late": true }),
         ));
+    }
+
+    #[test]
+    fn reload_cancel_serializes_with_dispatch_and_clears_readiness_and_pending_atomically() {
+        let bridge = Arc::new(DevTestBridge::new());
+        bridge.mark_ready("win-2");
+
+        let (emit_entered_tx, emit_entered_rx) = mpsc::channel::<String>();
+        let (release_emit_tx, release_emit_rx) = mpsc::channel::<()>();
+        let release_emit_rx = Arc::new(Mutex::new(release_emit_rx));
+        let emitted_ids: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let emitted_for_cb = Arc::clone(&emitted_ids);
+
+        bridge.set_emitter(Arc::new(move |_win, payload| {
+            let id = payload["id"].as_str().unwrap().to_string();
+            emitted_for_cb.lock().unwrap().push(id.clone());
+            let _ = emit_entered_tx.send(id);
+            let _ = release_emit_rx.lock().unwrap().recv();
+            Ok(())
+        }));
+
+        // 1) Start send_request_to; pause inside emitter while holding dispatch_gate.read()
+        let b_req = Arc::clone(&bridge);
+        let t_req = thread::spawn(move || {
+            b_req.send_request_to(
+                "win-2",
+                "click",
+                serde_json::json!({ "target": "sidebar_settings" }),
+                Some(Duration::from_secs(5)),
+            )
+        });
+        let req_id = emit_entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("emitter should be entered");
+
+        // 2) Start reload cancellation on another thread: it MUST wait on dispatch_gate.write()
+        //    until emitter completes, so readiness & pending are not torn while emitting.
+        let b_reload = Arc::clone(&bridge);
+        let (reload_done_tx, reload_done_rx) = mpsc::channel::<()>();
+        let t_reload = thread::spawn(move || {
+            b_reload.mark_window_reloading("win-2");
+            let _ = reload_done_tx.send(());
+        });
+
+        assert!(
+            reload_done_rx.recv_timeout(Duration::from_millis(40)).is_err(),
+            "mark_window_reloading must wait for in-flight emitter to finish before cancelling"
+        );
+
+        // 3) Release emitter: reload now atomically clears readiness + pending and fails req with Unavailable
+        release_emit_tx.send(()).unwrap();
+        reload_done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("reload should complete once emitter returns");
+        t_reload.join().unwrap();
+
+        let err = t_req.join().unwrap().unwrap_err();
+        assert_eq!(err, BridgeError::Unavailable);
+        assert!(!bridge.is_window_ready("win-2"));
+        assert_eq!(bridge.pending_count(), 0);
+
+        // 4) Any stale reply for req_id after reload is strictly rejected, and a new request
+        //    before re-ready returns NotReady WITHOUT calling emitter again.
+        assert!(!bridge.complete_request(
+            &req_id,
+            "win-2",
+            BridgeReply {
+                ok: true,
+                payload: serde_json::json!({ "stale": true }),
+            },
+        ));
+        let err2 = bridge
+            .send_request_to(
+                "win-2",
+                "click",
+                serde_json::json!({ "target": "sidebar_settings" }),
+                Some(Duration::from_secs(1)),
+            )
+            .unwrap_err();
+        assert_eq!(err2, BridgeError::NotReady);
+        assert_eq!(
+            emitted_ids.lock().unwrap().len(),
+            1,
+            "cancelled/unready window must never invoke emitter again"
+        );
     }
 }

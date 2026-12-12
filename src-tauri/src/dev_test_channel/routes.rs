@@ -1404,7 +1404,6 @@ mod tests {
             let m = *mode_for_emit.lock().unwrap();
             if win == "main" && m == "emit_failed_closed" {
                 wl.lock().unwrap().retain(|(label, _, _)| label != "main");
-                b.mark_window_closed("main");
                 return Err("window_not_found".to_string());
             }
             thread::spawn(move || {
@@ -1532,7 +1531,6 @@ mod tests {
             let m = *mode_for_emit.lock().unwrap();
             if win == "win-2" && m == "emit_not_found" {
                 wl.lock().unwrap().retain(|(label, _, _)| label != "win-2");
-                b.mark_window_closed("win-2");
                 return Err("window_not_found".to_string());
             }
             if win == "win-2" && m == "mid_reload" {
