@@ -153,6 +153,31 @@ fn window_not_found_response(window_label: &str) -> HttpResponse {
     )
 }
 
+fn map_window_bridge_error(
+    ctx: &RouteContext,
+    window_label: &str,
+    err: BridgeError,
+) -> HttpResponse {
+    match err {
+        BridgeError::EmitFailed(ref msg) if msg == "window_not_found" => {
+            window_not_found_response(window_label)
+        }
+        BridgeError::EmitFailed(_) | BridgeError::Unavailable | BridgeError::NotReady => {
+            let windows = (ctx.windows_provider)();
+            if !windows.iter().any(|w| w.label == window_label) {
+                window_not_found_response(window_label)
+            } else if matches!(err, BridgeError::EmitFailed(_))
+                && ctx.bridge.is_window_ready(window_label)
+            {
+                map_bridge_error(err)
+            } else {
+                map_bridge_error(BridgeError::NotReady)
+            }
+        }
+        other => map_bridge_error(other),
+    }
+}
+
 fn ensure_window_exists(
     ctx: &RouteContext,
     window_label: &str,
@@ -260,7 +285,7 @@ fn handle_status(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
                 )
             }
             Ok(reply) => map_remote_failure(reply),
-            Err(err) => map_bridge_error(err),
+            Err(err) => map_window_bridge_error(ctx, &window_label, err),
         };
     }
 
@@ -376,7 +401,7 @@ fn handle_query(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
     {
         Ok(reply) if reply.ok => HttpResponse::json(200, "OK", &reply.payload),
         Ok(reply) => map_remote_failure(reply),
-        Err(err) => map_bridge_error(err),
+        Err(err) => map_window_bridge_error(ctx, window_label, err),
     }
 }
 
@@ -444,7 +469,7 @@ fn handle_click(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
     ) {
         Ok(reply) if reply.ok => HttpResponse::json(200, "OK", &reply.payload),
         Ok(reply) => map_remote_failure(reply),
-        Err(err) => map_bridge_error(err),
+        Err(err) => map_window_bridge_error(ctx, window_label, err),
     }
 }
 
@@ -481,7 +506,7 @@ fn handle_set_value(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
     ) {
         Ok(reply) if reply.ok => HttpResponse::json(200, "OK", &reply.payload),
         Ok(reply) => map_remote_failure(reply),
-        Err(err) => map_bridge_error(err),
+        Err(err) => map_window_bridge_error(ctx, window_label, err),
     }
 }
 
@@ -521,7 +546,7 @@ fn handle_get_value(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
             HttpResponse::json(200, "OK", &safe_payload)
         }
         Ok(reply) => map_remote_failure(reply),
-        Err(err) => map_bridge_error(err),
+        Err(err) => map_window_bridge_error(ctx, window_label, err),
     }
 }
 
@@ -1484,6 +1509,103 @@ mod tests {
         let (status, body) = send_http(port, &token, "GET", "/v1/status?window=main", None);
         assert_eq!(status, 404);
         assert_eq!(body["error"], serde_json::json!("window_not_found"));
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn targeted_routes_map_mid_flight_emit_close_to_404_and_reload_to_503() {
+        let bridge = Arc::new(DevTestBridge::new());
+        let windows_list = Arc::new(Mutex::new(vec![
+            ("main".to_string(), Some("Main Win".to_string()), true),
+            ("win-2".to_string(), Some("Secondary Win".to_string()), false),
+        ]));
+        let mode = Arc::new(Mutex::new("emit_not_found"));
+        let bridge_for_emit = Arc::clone(&bridge);
+        let windows_for_emit = Arc::clone(&windows_list);
+        let mode_for_emit = Arc::clone(&mode);
+
+        bridge.set_emitter(Arc::new(move |window_label, _payload| {
+            let win = window_label.to_string();
+            let b = Arc::clone(&bridge_for_emit);
+            let wl = Arc::clone(&windows_for_emit);
+            let m = *mode_for_emit.lock().unwrap();
+            if win == "win-2" && m == "emit_not_found" {
+                wl.lock().unwrap().retain(|(label, _, _)| label != "win-2");
+                b.mark_window_closed("win-2");
+                return Err("window_not_found".to_string());
+            }
+            if win == "win-2" && m == "mid_reload" {
+                thread::spawn(move || {
+                    b.mark_window_reloading("win-2");
+                });
+                return Ok(());
+            }
+            Ok(())
+        }));
+
+        bridge.mark_ready("main");
+        let windows_for_provider = Arc::clone(&windows_list);
+        let bridge_for_provider = Arc::clone(&bridge);
+        let windows_provider: WindowStatusProvider = Arc::new(move || {
+            windows_for_provider
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(label, title, focused)| WindowStatus {
+                    label: label.clone(),
+                    title: title.clone(),
+                    focused: *focused,
+                    bridge_ready: bridge_for_provider.is_window_ready(label),
+                })
+                .collect()
+        });
+
+        let (handle, token) = start_test_server_with_windows(
+            Arc::clone(&bridge),
+            Duration::from_secs(2),
+            None,
+            windows_provider,
+        );
+        let port = handle.port();
+
+        let cases: [(&str, &str, Option<&str>); 5] = [
+            ("GET", "/v1/status?window=win-2", None),
+            ("POST", "/v1/query", Some(r#"{"window":"win-2","target":"sidebar_settings"}"#)),
+            ("POST", "/v1/click", Some(r#"{"window":"win-2","target":"sidebar_settings"}"#)),
+            ("POST", "/v1/set-value", Some(r#"{"window":"win-2","target":"profiles_name_input","value":"x"}"#)),
+            ("POST", "/v1/get-value", Some(r#"{"window":"win-2","target":"profiles_name_input"}"#)),
+        ];
+
+        // 1) Window disappears right at emit time -> 404 window_not_found across all 5 targeted routes
+        for (method, path, payload) in cases {
+            {
+                let mut wl = windows_list.lock().unwrap();
+                if !wl.iter().any(|(l, _, _)| l == "win-2") {
+                    wl.push(("win-2".to_string(), Some("Secondary Win".to_string()), false));
+                }
+            }
+            bridge.mark_ready("win-2");
+            *mode.lock().unwrap() = "emit_not_found";
+            let (status, body) = send_http(port, &token, method, path, payload);
+            assert_eq!(status, 404, "{method} {path} expected 404 on emit window_not_found, got {status} {body}");
+            assert_eq!(body["error"], serde_json::json!("window_not_found"));
+        }
+
+        // 2) Window still exists but reloads mid-flight -> 503 bridge_unavailable across all 5 targeted routes
+        for (method, path, payload) in cases {
+            {
+                let mut wl = windows_list.lock().unwrap();
+                if !wl.iter().any(|(l, _, _)| l == "win-2") {
+                    wl.push(("win-2".to_string(), Some("Secondary Win".to_string()), false));
+                }
+            }
+            bridge.mark_ready("win-2");
+            *mode.lock().unwrap() = "mid_reload";
+            let (status, body) = send_http(port, &token, method, path, payload);
+            assert_eq!(status, 503, "{method} {path} expected 503 on mid-flight reload, got {status} {body}");
+            assert_eq!(body["error"], serde_json::json!("bridge_unavailable"));
+        }
 
         handle.shutdown();
     }
