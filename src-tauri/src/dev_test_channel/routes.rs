@@ -290,9 +290,15 @@ fn handle_status(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
                 )
             }
             Ok(reply) => map_remote_failure(reply),
-            Err(err @ (BridgeError::NotReady | BridgeError::Unavailable)) => {
+            Err(err @ (BridgeError::NotReady | BridgeError::Unavailable | BridgeError::EmitFailed(_))) => {
                 let latest_windows = (ctx.windows_provider)();
-                if latest_windows.iter().any(|w| w.bridge_ready) || ctx.bridge.is_ready() {
+                let main_gone_or_unready = !latest_windows
+                    .iter()
+                    .any(|w| w.label == "main" && w.bridge_ready);
+                if (matches!(err, BridgeError::NotReady | BridgeError::Unavailable)
+                    || main_gone_or_unready)
+                    && (latest_windows.iter().any(|w| w.bridge_ready) || ctx.bridge.is_ready())
+                {
                     HttpResponse::json(
                         200,
                         "OK",
@@ -1371,6 +1377,11 @@ mod tests {
             let b = Arc::clone(&bridge_for_emit);
             let wl = Arc::clone(&windows_for_emit);
             let m = *mode_for_emit.lock().unwrap();
+            if win == "main" && m == "emit_failed_closed" {
+                wl.lock().unwrap().retain(|(label, _, _)| label != "main");
+                b.mark_window_closed("main");
+                return Err("window_not_found".to_string());
+            }
             thread::spawn(move || {
                 if win == "main" {
                     match m {
@@ -1378,8 +1389,8 @@ mod tests {
                             b.mark_window_reloading("main");
                         }
                         "close" => {
-                            b.mark_window_closed("main");
                             wl.lock().unwrap().retain(|(label, _, _)| label != "main");
+                            b.mark_window_closed("main");
                         }
                         _ => {}
                     }
@@ -1455,6 +1466,24 @@ mod tests {
         let (status, body) = send_http(port, &token, "GET", "/v1/status?window=win-2", None);
         assert_eq!(status, 200);
         assert_eq!(body["panel"]["window"], serde_json::json!("win-2"));
+
+        // 3) Re-add & re-ready main, then close main right at emit time (Err("window_not_found") -> EmitFailed)
+        windows_list
+            .lock()
+            .unwrap()
+            .insert(0, ("main".to_string(), Some("Main Win".to_string()), true));
+        bridge.mark_ready("main");
+        *mode.lock().unwrap() = "emit_failed_closed";
+        let (status, body) = send_http(port, &token, "GET", "/v1/status", None);
+        assert_eq!(status, 200);
+        assert_eq!(body["panel"], Value::Null);
+        assert_eq!(body["windows"].as_array().unwrap().len(), 1);
+        assert_eq!(body["windows"][0]["label"], serde_json::json!("win-2"));
+        assert_eq!(body["windows"][0]["bridgeReady"], serde_json::json!(true));
+
+        let (status, body) = send_http(port, &token, "GET", "/v1/status?window=main", None);
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], serde_json::json!("window_not_found"));
 
         handle.shutdown();
     }
