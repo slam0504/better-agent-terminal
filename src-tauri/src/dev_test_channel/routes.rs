@@ -8,9 +8,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct WindowStatus {
     pub label: String,
+    pub title: Option<String>,
     pub focused: bool,
+    pub bridge_ready: bool,
 }
 
 pub type WindowStatusProvider = Arc<dyn Fn() -> Vec<WindowStatus> + Send + Sync>;
@@ -68,7 +71,7 @@ fn require_str<'a>(obj: &'a Map<String, Value>, field: &str) -> Result<&'a str, 
 
 fn map_bridge_error(err: BridgeError) -> HttpResponse {
     match err {
-        BridgeError::Unavailable => HttpResponse::json(
+        BridgeError::Unavailable | BridgeError::NotReady => HttpResponse::json(
             503,
             "Service Unavailable",
             &json!({ "error": "bridge_unavailable" }),
@@ -83,6 +86,59 @@ fn map_bridge_error(err: BridgeError) -> HttpResponse {
             "Bad Gateway",
             &json!({ "error": "bridge_emit_failed", "message": message }),
         ),
+    }
+}
+
+fn window_not_found_response(window_label: &str) -> HttpResponse {
+    HttpResponse::json(
+        404,
+        "Not Found",
+        &json!({ "error": "window_not_found", "window": window_label }),
+    )
+}
+
+fn ensure_window_exists(
+    ctx: &RouteContext,
+    window_label: &str,
+) -> Result<Vec<WindowStatus>, HttpResponse> {
+    let windows = (ctx.windows_provider)();
+    if windows.iter().any(|w| w.label == window_label) {
+        Ok(windows)
+    } else {
+        Err(window_not_found_response(window_label))
+    }
+}
+
+fn window_from_query(req: &HttpRequest) -> Result<String, HttpResponse> {
+    let params = req
+        .query_params()
+        .map_err(|msg| HttpResponse::bad_request(&msg))?;
+    let mut selected: Option<String> = None;
+    for (key, value) in params {
+        if key == "window" {
+            if selected.is_some() {
+                return Err(HttpResponse::bad_request("duplicate window query parameter"));
+            }
+            if value.trim().is_empty() {
+                return Err(HttpResponse::bad_request("empty window query parameter"));
+            }
+            selected = Some(value);
+        }
+    }
+    Ok(selected.unwrap_or_else(|| "main".to_string()))
+}
+
+fn optional_window_from_body<'a>(obj: &'a Map<String, Value>) -> Result<&'a str, HttpResponse> {
+    match obj.get("window") {
+        None => Ok("main"),
+        Some(Value::String(val)) => {
+            if val.trim().is_empty() {
+                Err(HttpResponse::bad_request("empty string field: window"))
+            } else {
+                Ok(val.as_str())
+            }
+        }
+        Some(_) => Err(HttpResponse::bad_request("invalid non-string field: window")),
     }
 }
 
@@ -113,10 +169,18 @@ fn map_remote_failure(reply: BridgeReply) -> HttpResponse {
     HttpResponse::json(status, reason, &Value::Object(body))
 }
 
-fn handle_status(ctx: &RouteContext) -> HttpResponse {
+fn handle_status(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
+    let window_label = match window_from_query(req) {
+        Ok(label) => label,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = ensure_window_exists(ctx, &window_label) {
+        return resp;
+    }
+
     match ctx
         .bridge
-        .send_request("status", json!({}), Some(ctx.timeout))
+        .send_request_to(&window_label, "status", json!({}), Some(ctx.timeout))
     {
         Ok(reply) if reply.ok => {
             let windows = (ctx.windows_provider)();
@@ -144,6 +208,10 @@ fn handle_query(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
         Ok(obj) => obj,
         Err(resp) => return resp,
     };
+    let window_label = match optional_window_from_body(&obj) {
+        Ok(label) => label,
+        Err(resp) => return resp,
+    };
     let selector = optional_non_empty_str(&obj, "selector");
     let target = optional_non_empty_str(&obj, "target");
 
@@ -159,17 +227,26 @@ fn handle_query(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
             "missing or empty required string field: selector or target",
         );
     }
+    if let Err(resp) = ensure_window_exists(ctx, window_label) {
+        return resp;
+    }
 
     match (selector, target) {
-        (Some(sel), Some(tgt)) => ctx.log(&format!("bridge op=query selector={sel} target={tgt}")),
-        (Some(sel), None) => ctx.log(&format!("bridge op=query selector={sel}")),
-        (None, Some(tgt)) => ctx.log(&format!("bridge op=query target={tgt}")),
+        (Some(sel), Some(tgt)) => ctx.log(&format!(
+            "bridge op=query window={window_label} selector={sel} target={tgt}"
+        )),
+        (Some(sel), None) => {
+            ctx.log(&format!("bridge op=query window={window_label} selector={sel}"))
+        }
+        (None, Some(tgt)) => {
+            ctx.log(&format!("bridge op=query window={window_label} target={tgt}"))
+        }
         (None, None) => unreachable!(),
     }
 
     match ctx
         .bridge
-        .send_request("query", Value::Object(args), Some(ctx.timeout))
+        .send_request_to(window_label, "query", Value::Object(args), Some(ctx.timeout))
     {
         Ok(reply) if reply.ok => HttpResponse::json(200, "OK", &reply.payload),
         Ok(reply) => map_remote_failure(reply),
@@ -182,16 +259,25 @@ fn handle_click(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
         Ok(obj) => obj,
         Err(resp) => return resp,
     };
+    let window_label = match optional_window_from_body(&obj) {
+        Ok(label) => label,
+        Err(resp) => return resp,
+    };
     let target = match require_non_empty_str(&obj, "target") {
         Ok(val) => val,
         Err(resp) => return resp,
     };
+    if let Err(resp) = ensure_window_exists(ctx, window_label) {
+        return resp;
+    }
 
-    ctx.log(&format!("bridge op=click target={target}"));
-    match ctx
-        .bridge
-        .send_request("click", json!({ "target": target }), Some(ctx.timeout))
-    {
+    ctx.log(&format!("bridge op=click window={window_label} target={target}"));
+    match ctx.bridge.send_request_to(
+        window_label,
+        "click",
+        json!({ "target": target }),
+        Some(ctx.timeout),
+    ) {
         Ok(reply) if reply.ok => HttpResponse::json(200, "OK", &reply.payload),
         Ok(reply) => map_remote_failure(reply),
         Err(err) => map_bridge_error(err),
@@ -203,6 +289,10 @@ fn handle_set_value(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
         Ok(obj) => obj,
         Err(resp) => return resp,
     };
+    let window_label = match optional_window_from_body(&obj) {
+        Ok(label) => label,
+        Err(resp) => return resp,
+    };
     let target = match require_non_empty_str(&obj, "target") {
         Ok(val) => val,
         Err(resp) => return resp,
@@ -211,10 +301,16 @@ fn handle_set_value(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
         Ok(val) => val,
         Err(resp) => return resp,
     };
+    if let Err(resp) = ensure_window_exists(ctx, window_label) {
+        return resp;
+    }
 
     // Never log the value itself to avoid leaking sensitive inputs.
-    ctx.log(&format!("bridge op=set-value target={target} value=[omitted]"));
-    match ctx.bridge.send_request(
+    ctx.log(&format!(
+        "bridge op=set-value window={window_label} target={target} value=[omitted]"
+    ));
+    match ctx.bridge.send_request_to(
+        window_label,
         "set-value",
         json!({ "target": target, "value": value }),
         Some(ctx.timeout),
@@ -230,15 +326,24 @@ fn handle_get_value(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
         Ok(obj) => obj,
         Err(resp) => return resp,
     };
+    let window_label = match optional_window_from_body(&obj) {
+        Ok(label) => label,
+        Err(resp) => return resp,
+    };
     let target = match require_non_empty_str(&obj, "target") {
         Ok(val) => val,
         Err(resp) => return resp,
     };
+    if let Err(resp) = ensure_window_exists(ctx, window_label) {
+        return resp;
+    }
 
-    match ctx
-        .bridge
-        .send_request("get-value", json!({ "target": target }), Some(ctx.timeout))
-    {
+    match ctx.bridge.send_request_to(
+        window_label,
+        "get-value",
+        json!({ "target": target }),
+        Some(ctx.timeout),
+    ) {
         Ok(reply) if reply.ok => {
             let safe_payload = redact_value_response(target, &reply.payload);
             let is_redacted = safe_payload
@@ -247,7 +352,7 @@ fn handle_get_value(ctx: &RouteContext, req: &HttpRequest) -> HttpResponse {
                 .unwrap_or(false);
             // Never log the field value (redacted or otherwise).
             ctx.log(&format!(
-                "bridge op=get-value target={target} redacted={is_redacted}"
+                "bridge op=get-value window={window_label} target={target} redacted={is_redacted}"
             ));
             HttpResponse::json(200, "OK", &safe_payload)
         }
@@ -260,7 +365,7 @@ pub fn build_route_handler(ctx: RouteContext) -> RouteHandler {
     let ctx = Arc::new(ctx);
     Arc::new(move |req: &HttpRequest| -> Option<HttpResponse> {
         match (req.method.as_str(), req.path.as_str()) {
-            ("GET", "/v1/status") => Some(handle_status(&ctx)),
+            ("GET", "/v1/status") => Some(handle_status(&ctx, req)),
             ("POST", "/v1/query") => Some(handle_query(&ctx, req)),
             ("POST", "/v1/click") => Some(handle_click(&ctx, req)),
             ("POST", "/v1/set-value") => Some(handle_set_value(&ctx, req)),
@@ -317,18 +422,13 @@ mod tests {
         (status, json)
     }
 
-    fn start_test_server(
+    fn start_test_server_with_windows(
         bridge: Arc<DevTestBridge>,
         timeout: Duration,
         log_sink: Option<RouteLogSink>,
+        windows_provider: WindowStatusProvider,
     ) -> (crate::dev_test_channel::server::ServerHandle, String) {
         let token = generate_token();
-        let windows_provider: WindowStatusProvider = Arc::new(|| {
-            vec![WindowStatus {
-                label: "main".to_string(),
-                focused: true,
-            }]
-        });
         let handler = build_route_handler(RouteContext {
             bridge: Arc::clone(&bridge),
             windows_provider,
@@ -339,6 +439,23 @@ mod tests {
         config.route_handler = Some(handler);
         let handle = start_server(config).expect("start test server");
         (handle, token)
+    }
+
+    fn start_test_server(
+        bridge: Arc<DevTestBridge>,
+        timeout: Duration,
+        log_sink: Option<RouteLogSink>,
+    ) -> (crate::dev_test_channel::server::ServerHandle, String) {
+        let bridge_for_windows = Arc::clone(&bridge);
+        let windows_provider: WindowStatusProvider = Arc::new(move || {
+            vec![WindowStatus {
+                label: "main".to_string(),
+                title: Some("Better Agent Terminal".to_string()),
+                focused: true,
+                bridge_ready: bridge_for_windows.is_window_ready("main"),
+            }]
+        });
+        start_test_server_with_windows(bridge, timeout, log_sink, windows_provider)
     }
 
     #[test]
@@ -747,6 +864,143 @@ mod tests {
 
         let recorded = seen_args.lock().unwrap();
         assert_eq!(recorded.len(), 2);
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn multi_window_routing_status_and_validation_work_end_to_end() {
+        let seen_routes: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_for_emit = Arc::clone(&seen_routes);
+        let bridge = Arc::new(DevTestBridge::new());
+        let bridge_reply = Arc::clone(&bridge);
+
+        bridge.set_emitter(Arc::new(move |window_label, payload| {
+            let id = payload["id"].as_str().unwrap().to_string();
+            let op = payload["op"].as_str().unwrap().to_string();
+            let win = window_label.to_string();
+            seen_for_emit.lock().unwrap().push((win.clone(), op.clone()));
+            let b = Arc::clone(&bridge_reply);
+            thread::spawn(move || {
+                let resp = match op.as_str() {
+                    "status" => serde_json::json!({ "panel": { "window": win } }),
+                    "query" => serde_json::json!({ "found": true, "count": 1, "items": [], "window": win }),
+                    "click" => serde_json::json!({ "ok": true, "window": win }),
+                    "set-value" => serde_json::json!({ "ok": true, "window": win }),
+                    "get-value" => serde_json::json!({ "value": format!("val-{win}"), "redacted": false }),
+                    _ => serde_json::json!({}),
+                };
+                b.report_from_window(&win, &id, true, resp);
+            });
+            Ok(())
+        }));
+
+        bridge.mark_ready("main");
+        bridge.mark_ready("win-2");
+
+        let windows_list = Arc::new(Mutex::new(vec![
+            ("main".to_string(), Some("Main Win".to_string()), true),
+            ("win-2".to_string(), Some("Secondary Win".to_string()), false),
+            ("win-unready".to_string(), Some("Loading Win".to_string()), false),
+        ]));
+        let windows_for_provider = Arc::clone(&windows_list);
+        let bridge_for_provider = Arc::clone(&bridge);
+        let windows_provider: WindowStatusProvider = Arc::new(move || {
+            windows_for_provider
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(label, title, focused)| WindowStatus {
+                    label: label.clone(),
+                    title: title.clone(),
+                    focused: *focused,
+                    bridge_ready: bridge_for_provider.is_window_ready(label),
+                })
+                .collect()
+        });
+
+        let (handle, token) =
+            start_test_server_with_windows(bridge, Duration::from_secs(2), None, windows_provider);
+        let port = handle.port();
+
+        // GET /v1/status?window=win-2 routes to win-2 and includes title + bridgeReady
+        let (status, body) = send_http(port, &token, "GET", "/v1/status?window=win-2", None);
+        assert_eq!(status, 200);
+        assert_eq!(body["panel"]["window"], serde_json::json!("win-2"));
+        assert_eq!(body["windows"][1]["label"], serde_json::json!("win-2"));
+        assert_eq!(body["windows"][1]["title"], serde_json::json!("Secondary Win"));
+        assert_eq!(body["windows"][1]["bridgeReady"], serde_json::json!(true));
+        assert_eq!(body["windows"][2]["label"], serde_json::json!("win-unready"));
+        assert_eq!(body["windows"][2]["bridgeReady"], serde_json::json!(false));
+
+        // Empty query param -> 400
+        let (status, body) = send_http(port, &token, "GET", "/v1/status?window=", None);
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], serde_json::json!("bad_request"));
+
+        // Missing window -> 404
+        let (status, body) = send_http(port, &token, "GET", "/v1/status?window=win-missing", None);
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], serde_json::json!("window_not_found"));
+
+        // Unready existing window -> 503
+        let (status, body) = send_http(port, &token, "GET", "/v1/status?window=win-unready", None);
+        assert_eq!(status, 503);
+        assert_eq!(body["error"], serde_json::json!("bridge_unavailable"));
+
+        // POST routes with explicit window="win-2"
+        for (path, payload) in [
+            ("/v1/query", r#"{"window":"win-2","target":"claude-input"}"#),
+            ("/v1/click", r#"{"window":"win-2","target":"settings_open"}"#),
+            ("/v1/set-value", r#"{"window":"win-2","target":"claude-input","value":"abc"}"#),
+            ("/v1/get-value", r#"{"window":"win-2","target":"claude-input"}"#),
+        ] {
+            let (status, body) = send_http(port, &token, "POST", path, Some(payload));
+            assert_eq!(status, 200, "expected 200 for {path}, got {status} ({body})");
+        }
+
+        // Invalid window types/empty string -> 400
+        for bad_body in [
+            r#"{"window":"","target":"settings_open"}"#,
+            r#"{"window":123,"target":"settings_open"}"#,
+        ] {
+            let (status, body) = send_http(port, &token, "POST", "/v1/click", Some(bad_body));
+            assert_eq!(status, 400);
+            assert_eq!(body["error"], serde_json::json!("bad_request"));
+        }
+
+        // Missing window on POST -> 404; unready window on POST -> 503
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"window":"win-missing","target":"settings_open"}"#),
+        );
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], serde_json::json!("window_not_found"));
+
+        let (status, body) = send_http(
+            port,
+            &token,
+            "POST",
+            "/v1/click",
+            Some(r#"{"window":"win-unready","target":"settings_open"}"#),
+        );
+        assert_eq!(status, 503);
+        assert_eq!(body["error"], serde_json::json!("bridge_unavailable"));
+
+        let recorded = seen_routes.lock().unwrap();
+        assert_eq!(
+            *recorded,
+            vec![
+                ("win-2".to_string(), "status".to_string()),
+                ("win-2".to_string(), "query".to_string()),
+                ("win-2".to_string(), "click".to_string()),
+                ("win-2".to_string(), "set-value".to_string()),
+                ("win-2".to_string(), "get-value".to_string()),
+            ]
+        );
 
         handle.shutdown();
     }

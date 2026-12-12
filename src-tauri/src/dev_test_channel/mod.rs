@@ -154,6 +154,58 @@ pub(crate) fn start_with_logger<F: FnMut(&str)>(
     start_with_logger_and_routes(gate_decision, state, None, log_fn)
 }
 
+fn spawn_bridge_start_signal(
+    host: HostContext,
+    bridge: Arc<bridge::DevTestBridge>,
+    label: String,
+) {
+    let signal_payload = serde_json::json!({ "version": "1" });
+    host.emit_to(&label, bridge::EVENT_BRIDGE_START, signal_payload.clone());
+    let _ = std::thread::Builder::new()
+        .name("dev-test-bridge-signal".into())
+        .spawn(move || {
+            for _ in 0..30 {
+                if bridge.is_window_ready(&label) || host.app().get_webview_window(&label).is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(300));
+                if bridge.is_window_ready(&label) || host.app().get_webview_window(&label).is_none() {
+                    break;
+                }
+                host.emit_to(&label, bridge::EVENT_BRIDGE_START, signal_payload.clone());
+            }
+        });
+}
+
+/// Emits the dev-test bridge start signal to a newly created or reloaded window.
+pub fn notify_window_created(app: &tauri::AppHandle, label: &str) {
+    let Some(state) = app.try_state::<DevTestChannelState>() else {
+        return;
+    };
+    if state.port().is_none() {
+        return;
+    }
+    spawn_bridge_start_signal(
+        HostContext::from_app(app.clone()),
+        state.bridge(),
+        label.to_string(),
+    );
+}
+
+/// Clears readiness and fails in-flight requests when a window begins loading/reloading.
+pub fn notify_window_reloading(app: &tauri::AppHandle, label: &str) {
+    if let Some(state) = app.try_state::<DevTestChannelState>() {
+        state.bridge().mark_window_reloading(label);
+    }
+}
+
+/// Clears readiness and fails in-flight requests when a window is destroyed.
+pub fn notify_window_closed(app: &tauri::AppHandle, label: &str) {
+    if let Some(state) = app.try_state::<DevTestChannelState>() {
+        state.bridge().mark_window_closed(label);
+    }
+}
+
 /// Runtime entry point invoked from `lib.rs` setup.
 pub fn start(app: &tauri::AppHandle) {
     let gate_decision = gate::evaluate_runtime_gate_with_snapshot();
@@ -165,23 +217,29 @@ pub fn start(app: &tauri::AppHandle) {
 
     let host_ctx = HostContext::from_app(app.clone());
     let host_for_emit = host_ctx.clone();
-    state.bridge().set_emitter(Arc::new(move |event, payload| {
-        if host_for_emit.app().get_webview_window("main").is_none() {
-            return Err("target window 'main' not found".to_string());
+    state.bridge().set_emitter(Arc::new(move |window_label, payload| {
+        if host_for_emit.app().get_webview_window(window_label).is_none() {
+            return Err("window_not_found".to_string());
         }
-        host_for_emit.emit_to("main", event, payload.clone());
+        host_for_emit.emit_to(window_label, bridge::EVENT_REQUEST, payload);
         Ok(())
     }));
 
     let host_for_windows = host_ctx.clone();
+    let bridge_for_windows = state.bridge();
     let windows_provider: routes::WindowStatusProvider = Arc::new(move || {
         let mut windows: Vec<routes::WindowStatus> = host_for_windows
             .app()
             .webview_windows()
             .into_iter()
-            .map(|(label, window)| routes::WindowStatus {
-                label,
-                focused: window.is_focused().unwrap_or(false),
+            .map(|(label, window)| {
+                let bridge_ready = bridge_for_windows.is_window_ready(&label);
+                routes::WindowStatus {
+                    label,
+                    title: window.title().ok(),
+                    focused: window.is_focused().unwrap_or(false),
+                    bridge_ready,
+                }
             })
             .collect();
         windows.sort_by(|a, b| a.label.cmp(&b.label));
@@ -206,49 +264,32 @@ pub fn start(app: &tauri::AppHandle) {
         });
 
     if started_port.is_some() {
-        let host_for_signal = host_ctx;
-        let bridge_for_signal = state.bridge();
-        let signal_payload = serde_json::json!({ "version": "1" });
-        host_for_signal.emit_to("main", bridge::EVENT_BRIDGE_START, signal_payload.clone());
-        let _ = std::thread::Builder::new()
-            .name("dev-test-bridge-signal".into())
-            .spawn(move || {
-                for _ in 0..30 {
-                    if bridge_for_signal.is_ready() {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(300));
-                    if bridge_for_signal.is_ready() {
-                        break;
-                    }
-                    host_for_signal.emit_to(
-                        "main",
-                        bridge::EVENT_BRIDGE_START,
-                        signal_payload.clone(),
-                    );
-                }
-            });
+        spawn_bridge_start_signal(host_ctx, state.bridge(), "main".to_string());
     }
 }
 
 pub fn handle_report(
     state: &DevTestChannelState,
+    source_label: &str,
     id: &str,
     ok: bool,
     payload: serde_json::Value,
 ) -> bool {
-    state.bridge().report(id, ok, payload)
+    state
+        .bridge()
+        .report_from_window(source_label, id, ok, payload)
 }
 
 /// Frontend-to-Rust reply command invoked by the renderer dev-test bridge.
 #[tauri::command]
 pub fn dev_test_channel_report(
     state: tauri::State<'_, DevTestChannelState>,
+    window: tauri::WebviewWindow,
     id: String,
     ok: bool,
     payload: serde_json::Value,
 ) -> Result<(), String> {
-    handle_report(state.inner(), &id, ok, payload);
+    handle_report(state.inner(), window.label(), &id, ok, payload);
     Ok(())
 }
 
@@ -263,6 +304,7 @@ mod tests {
 
         assert!(!handle_report(
             &state,
+            "main",
             "req-unknown-1",
             true,
             serde_json::json!({ "ok": true }),
@@ -270,6 +312,17 @@ mod tests {
 
         assert!(handle_report(
             &state,
+            "win-2",
+            bridge::READY_REPORT_ID,
+            true,
+            serde_json::json!({ "ready": true }),
+        ));
+        assert!(state.bridge().is_window_ready("win-2"));
+        assert!(!state.is_bridge_ready());
+
+        assert!(handle_report(
+            &state,
+            "main",
             bridge::READY_REPORT_ID,
             true,
             serde_json::json!({ "ready": true }),

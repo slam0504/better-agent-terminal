@@ -18,9 +18,66 @@ const MAX_CONCURRENT_CONNECTIONS: usize = 32;
 pub struct HttpRequest {
     pub method: String,
     pub path: String,
+    pub query: Option<String>,
     pub headers: HashMap<String, String>,
     #[allow(dead_code)]
     pub body: Vec<u8>,
+}
+
+fn percent_decode(input: &str) -> Result<String, String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return Err("incomplete percent-encoding in query string".to_string());
+                }
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .map_err(|_| "invalid percent-encoding in query string".to_string())?;
+                let byte = u8::from_str_radix(hex, 16)
+                    .map_err(|_| "invalid percent-encoding in query string".to_string())?;
+                out.push(byte);
+                i += 3;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).map_err(|_| "invalid utf-8 in query string".to_string())
+}
+
+pub fn parse_query_params(query: &str) -> Result<Vec<(String, String)>, String> {
+    let mut params = Vec::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_key, raw_val) = match pair.split_once('=') {
+            Some((k, v)) => (k, v),
+            None => (pair, ""),
+        };
+        let key = percent_decode(raw_key)?;
+        let val = percent_decode(raw_val)?;
+        params.push((key, val));
+    }
+    Ok(params)
+}
+
+impl HttpRequest {
+    pub fn query_params(&self) -> Result<Vec<(String, String)>, String> {
+        match &self.query {
+            Some(q) => parse_query_params(q),
+            None => Ok(Vec::new()),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -287,11 +344,10 @@ fn read_http_request(stream: &mut TcpStream, max_body_bytes: usize) -> ReadReque
         return ReadRequestOutcome::Respond(HttpResponse::bad_request("invalid request target"));
     }
 
-    let path = target
-        .split_once('?')
-        .map(|(p, _)| p)
-        .unwrap_or(target)
-        .to_string();
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), Some(q.to_string())),
+        None => (target.to_string(), None),
+    };
 
     let mut headers = HashMap::new();
     for line in lines {
@@ -358,6 +414,7 @@ fn read_http_request(stream: &mut TcpStream, max_body_bytes: usize) -> ReadReque
     ReadRequestOutcome::Request(HttpRequest {
         method: method.to_string(),
         path,
+        query,
         headers,
         body,
     })
@@ -665,6 +722,90 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&body).unwrap(),
             serde_json::json!({ "echo": "hello" })
+        );
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn preserves_and_decodes_query_strings_on_http_requests() {
+        let token = generate_token();
+        let ready = Arc::new(AtomicBool::new(false));
+        let mut config = ServerConfig::new(token.clone(), ready);
+        config.route_handler = Some(Arc::new(|req: &HttpRequest| {
+            if req.method == "GET" && req.path == "/v1/status" {
+                match req.query_params() {
+                    Ok(params) => {
+                        let window = params
+                            .iter()
+                            .find(|(k, _)| k == "window")
+                            .map(|(_, v)| v.as_str());
+                        if let Some(w) = window {
+                            if w.trim().is_empty() {
+                                return Some(HttpResponse::bad_request("empty window query parameter"));
+                            }
+                        }
+                        Some(HttpResponse::json(
+                            200,
+                            "OK",
+                            &serde_json::json!({
+                                "path": req.path,
+                                "rawQuery": req.query,
+                                "params": params,
+                            }),
+                        ))
+                    }
+                    Err(err) => Some(HttpResponse::bad_request(&err)),
+                }
+            } else {
+                None
+            }
+        }));
+        let handle = start_server(config).expect("start server");
+        let port = handle.port();
+
+        let req = format!(
+            "GET /v1/status?window=win-2 HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+        );
+        let (status, body) = send_raw_http(port, req.as_bytes());
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({
+                "path": "/v1/status",
+                "rawQuery": "window=win-2",
+                "params": [["window", "win-2"]],
+            })
+        );
+
+        let decoded_req = format!(
+            "GET /v1/status?window=win%202&tag=a%2Bb HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+        );
+        let (status, body) = send_raw_http(port, decoded_req.as_bytes());
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["params"],
+            serde_json::json!([["window", "win 2"], ["tag", "a+b"]])
+        );
+
+        let empty_val_req = format!(
+            "GET /v1/status?window= HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+        );
+        let (status, body) = send_raw_http(port, empty_val_req.as_bytes());
+        assert_eq!(status, 400);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"],
+            serde_json::json!("bad_request")
+        );
+
+        let invalid_pct_req = format!(
+            "GET /v1/status?window=%ZZ HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+        );
+        let (status, body) = send_raw_http(port, invalid_pct_req.as_bytes());
+        assert_eq!(status, 400);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"],
+            serde_json::json!("bad_request")
         );
 
         handle.shutdown();

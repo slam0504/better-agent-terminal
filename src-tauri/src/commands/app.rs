@@ -327,6 +327,21 @@ fn build_window_now(app: &AppHandle, window_id: &str) -> Result<(), String> {
                     payload.url()
                 ),
             );
+            #[cfg(all(feature = "desktop", feature = "dev-test-channel"))]
+            match payload.event() {
+                tauri::webview::PageLoadEvent::Started => {
+                    crate::dev_test_channel::notify_window_reloading(
+                        window.app_handle(),
+                        &load_label,
+                    );
+                }
+                tauri::webview::PageLoadEvent::Finished => {
+                    crate::dev_test_channel::notify_window_created(
+                        window.app_handle(),
+                        &load_label,
+                    );
+                }
+            }
         });
     if let Some((x, y, width, height)) = window_registry::window_bounds(app, window_id) {
         builder = builder.inner_size(width, height).position(x, y);
@@ -486,6 +501,8 @@ pub fn attach_window_lifecycle(window: &WebviewWindow) {
                 &HostContext::from_app(app.clone()),
                 &format!("[window] destroyed label={window_id}"),
             );
+            #[cfg(all(feature = "desktop", feature = "dev-test-channel"))]
+            crate::dev_test_channel::notify_window_closed(&app, &window_id);
             // Release this window's remote connection binding. The shared socket
             // is torn down only if this window was its last referrer, so sibling
             // windows on the same host keep their connection.
