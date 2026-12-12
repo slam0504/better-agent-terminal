@@ -278,6 +278,18 @@ fn app_builder(headless: bool) -> tauri::Builder<tauri::Wry> {
             }
             Ok(())
         });
+    #[cfg(all(feature = "desktop", feature = "dev-test-channel"))]
+    let builder = builder.on_page_load(|window, payload| {
+        let label = window.label().to_string();
+        match payload.event() {
+            tauri::webview::PageLoadEvent::Started => {
+                dev_test_channel::notify_window_reloading(window.app_handle(), &label);
+            }
+            tauri::webview::PageLoadEvent::Finished => {
+                dev_test_channel::notify_window_created(window.app_handle(), &label);
+            }
+        }
+    });
     attach_invoke_handler(builder)
 }
 

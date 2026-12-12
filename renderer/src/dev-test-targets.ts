@@ -319,17 +319,10 @@ export function resolveG5Target(target: string, doc: BridgeDocument): ResolvedTa
     }
   }
 
-  if (spec.multi) {
-    const matches = queryAllFirst(doc, spec.selectors)
-    return {
-      element: matches[0] ?? null,
-      elements: matches,
-      sensitive: spec.sensitive,
-    }
-  }
-
+  const matches = queryAllFirst(doc, spec.selectors)
   return {
-    element: queryFirst(doc, spec.selectors),
+    element: matches[0] ?? null,
+    elements: matches,
     sensitive: spec.sensitive,
   }
 }

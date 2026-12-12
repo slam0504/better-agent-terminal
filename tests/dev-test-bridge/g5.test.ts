@@ -780,6 +780,31 @@ describe('M6 G5 dev-test-targets', () => {
     assert.equal(reports[3].ok, true)
     assert.equal(send1.clickedCount, 1)
     assert.equal(send2.clickedCount, 1)
+
+    // General non-multi target (panel_close) with two visible candidates must also honor ambiguous + nth
+    const close1 = new StubElement('button', { class: 'close-btn' }, 'Close 1')
+    const close2 = new StubElement('button', { class: 'close-btn' }, 'Close 2')
+    root.appendChild(close1)
+    root.appendChild(close2)
+
+    await bridge.handleRequest({
+      id: 'req-panel-close-ambig',
+      op: 'click',
+      args: { target: 'panel_close' },
+    })
+    assert.equal(reports[4].ok, false)
+    assert.equal(reports[4].payload.error, 'ambiguous')
+    assert.equal(close1.clickedCount, 0)
+    assert.equal(close2.clickedCount, 0)
+
+    await bridge.handleRequest({
+      id: 'req-panel-close-nth-1',
+      op: 'click',
+      args: { target: 'panel_close', nth: 1 },
+    })
+    assert.equal(reports[5].ok, true)
+    assert.equal(close1.clickedCount, 0)
+    assert.equal(close2.clickedCount, 1)
   })
 
   it('panel_state provider reports active panel/view state cleanly across overlays and main views', async () => {
