@@ -274,6 +274,7 @@ impl DevTestBridge {
 
             let event_payload = serde_json::json!({
                 "id": id,
+                "window": window_label,
                 "op": op,
                 "args": args,
             });

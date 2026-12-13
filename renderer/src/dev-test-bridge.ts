@@ -10,6 +10,7 @@ export type DevTestOp =
 
 export interface DevTestRequest {
   id: string
+  window?: string
   op: DevTestOp | string
   args?: Record<string, unknown>
 }
@@ -334,6 +335,12 @@ export function createDevTestBridge(options: DevTestBridgeOptions): DevTestBridg
 
   return {
     async handleRequest(request: DevTestRequest): Promise<void> {
+      if (typeof request?.window === 'string' && request.window.length > 0 && getWindowLabel) {
+        const myLabel = await getWindowLabel()
+        if (myLabel && request.window !== myLabel) {
+          return
+        }
+      }
       const id = typeof request?.id === 'string' ? request.id : ''
       const op = typeof request?.op === 'string' ? request.op : ''
       const args = (request?.args && typeof request.args === 'object' ? request.args : {}) as Record<
@@ -687,10 +694,11 @@ export async function initDevTestBridge(): Promise<void> {
       }
     }
 
-    const [{ invoke }, { listen }] = await Promise.all([
+    const [{ invoke }, { getCurrentWebviewWindow }] = await Promise.all([
       import('@tauri-apps/api/core'),
-      import('@tauri-apps/api/event'),
+      import('@tauri-apps/api/webviewWindow'),
     ])
+    const currentWin = getCurrentWebviewWindow()
 
     await initializeDevTestBridgeRuntime({
       doc: document as unknown as BridgeDocument,
@@ -698,8 +706,8 @@ export async function initDevTestBridge(): Promise<void> {
         await import('./dev-test-targets')
       },
       invoke: (cmd, args) => invoke(cmd, args),
-      listen: (event, handler) => listen<DevTestRequest>(event, handler),
-      getWindowLabel: () => host.app.getWindowId().catch(() => 'main'),
+      listen: (event, handler) => currentWin.listen<DevTestRequest>(event, handler),
+      getWindowLabel: () => Promise.resolve(currentWin.label),
       log: dlog,
     })
 
