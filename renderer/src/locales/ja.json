@@ -430,7 +430,9 @@
     "useDesktopLayout": "デスクトップレイアウトを使用",
     "useMobileLayout": "モバイルレイアウトを使用",
     "expandSessions": "セッションを展開",
-    "collapsePanel": "パネルを折りたたむ"
+    "collapsePanel": "パネルを折りたたむ",
+    "unsupportedPresetNotice": "このタブは新しいバージョンの Host で作成されました。BAT をアップグレードしてください。",
+    "unsupportedPresetDetail": "未対応のエージェントプリセット: {{preset}}"
   },
   "dialogs": {
     "remoteUploadTitle": "リモートホストにアップロードしますか？",

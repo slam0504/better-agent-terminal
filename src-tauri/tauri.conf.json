@@ -50,9 +50,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGQjFGMzI4NEQxODY5QjcKUldTM2FSaE5LUE94ZjcwMEI5dDYyYmd5WWk2UzFKSFp5bjRXeEFjZisrWmk2L1VOV0Mrc0F6T0gK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENCMjk5MkQ2NTgwNkE0QTAKUldTZ3BBWlkxcElweXg1emorQ3ZUR3lNK0FXcWVBZ2UzWllGV1RNRXlzUFJHK0tNaXhEQktGalkK",
       "endpoints": [
-        "https://github.com/tony1223/better-agent-terminal/releases/download/manifests/latest-stable-all-in-one.json"
+        "https://github.com/slam0504/better-agent-terminal/releases/download/manifests/latest-stable-all-in-one.json"
       ]
     }
   }

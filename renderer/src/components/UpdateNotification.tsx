@@ -47,7 +47,7 @@ export function UpdateNotification() {
   const { latestRelease, currentVersion } = updateInfo
 
   const handleViewRelease = () => {
-    host.shell.openExternal('https://github.com/tony1223/better-agent-terminal/releases')
+    host.shell.openExternal('https://github.com/slam0504/better-agent-terminal/releases')
   }
 
   // Parse changelog - extract first few lines

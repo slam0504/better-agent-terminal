@@ -53,7 +53,7 @@
   Run the service as NT AUTHORITY\NETWORK SERVICE instead, with no password.
 
 .EXAMPLE
-  .\setup-self-hosted-windows-runner.ps1 -Repo tony1223/better-agent-terminal -Token AXXX...
+  .\setup-self-hosted-windows-runner.ps1 -Repo slam0504/better-agent-terminal -Token AXXX...
 #>
 [CmdletBinding()]
 param(

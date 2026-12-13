@@ -441,7 +441,9 @@
     "useDesktopLayout": "Use Desktop Layout",
     "useMobileLayout": "Use Mobile Layout",
     "expandSessions": "Expand Sessions",
-    "collapsePanel": "Collapse Panel"
+    "collapsePanel": "Collapse Panel",
+    "unsupportedPresetNotice": "This tab was created by a newer Host. Please upgrade BAT.",
+    "unsupportedPresetDetail": "Unsupported agent preset: {{preset}}"
   },
 
   "dialogs": {

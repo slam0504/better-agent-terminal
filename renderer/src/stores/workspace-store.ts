@@ -1090,7 +1090,7 @@ class WorkspaceStore {
   // Persistence — serialized to prevent concurrent writes from corrupting the file
   private serializeData(): string {
     const savedTerminals = this.state.terminals.map(t => ({
-      id: t.id, workspaceId: t.workspaceId, type: t.type, agentPreset: t.agentPreset,
+      id: t.id, workspaceId: t.workspaceId, type: t.type, agentPreset: t.agentPreset ?? t.unsupportedAgentPreset,
       title: t.title, alias: t.alias, cwd: t.cwd, sdkSessionId: t.sdkSessionId,
       claudeCliSessionId: t.claudeCliSessionId, claudeCliRestartToken: t.claudeCliRestartToken,
       model: t.model, permissionMode: t.permissionMode, agentParams: t.agentParams,
@@ -1185,6 +1185,11 @@ class WorkspaceStore {
         const hiddenDebugPreset = !!originalAgentPreset
           && !agentPreset
           && getAgentPreset(originalAgentPreset)?.debug === true
+        const unsupportedAgentPreset = originalAgentPreset && originalAgentPreset.trim().length > 0
+          && !agentPreset
+          && !hiddenDebugPreset
+          ? originalAgentPreset
+          : undefined
         const presetTitle = agentPreset && agentPreset !== 'none'
           ? (getAgentPreset(agentPreset)?.name || t.title || 'Terminal')
           : hiddenDebugPreset
@@ -1195,6 +1200,7 @@ class WorkspaceStore {
           workspaceId: t.workspaceId || '',
           type: 'terminal' as const,
           agentPreset,
+          ...(unsupportedAgentPreset ? { unsupportedAgentPreset } : {}),
           title: presetTitle,
           alias: t.alias,
           cwd,
@@ -1268,7 +1274,7 @@ class WorkspaceStore {
           .map(t => ({
             id: t.id,
             title: t.title,
-            agentPreset: t.agentPreset || 'none',
+            agentPreset: t.agentPreset || t.unsupportedAgentPreset || 'none',
             cwd: t.cwd,
           })),
       })
