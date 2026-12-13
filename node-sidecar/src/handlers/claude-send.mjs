@@ -1155,14 +1155,23 @@ async function buildQueryOptions(s, sessionId, prompt, fastModeSnapshot) {
   const installedPlugins = await loadInstalledPlugins()
   if (installedPlugins.length > 0) queryOptions.plugins = installedPlugins
   queryOptions.canUseTool = (toolName, input, opts) => buildCanUseTool(s, sessionId, toolName, input, opts)
-  // BAT_AGENT_SESSION_ID tells the spawned CLI (its hooks and MCP servers)
-  // which BAT terminal it belongs to. It is the terminal ID, not the SDK
-  // session ID that `/clear` resets, and it is set last so a stale value
-  // inherited from the sidecar's own environment cannot win.
+  // BAT_AGENT_SESSION_ID and BAT_PROFILE_ID tell the spawned CLI (its hooks
+  // and MCP servers) which BAT terminal and which BAT profile it belongs to.
+  // The first is the terminal ID, not the SDK session ID that `/clear` resets.
+  // The second is options.profileId, which the Rust host overwrites with the
+  // session owner's profile; it is deleted when there is no such value. Both
+  // are set last so a stale value inherited from the sidecar's own environment
+  // cannot win.
   queryOptions.env = {
     ...process.env,
     ...(s.autoCompactWindow ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(s.autoCompactWindow) } : {}),
     BAT_AGENT_SESSION_ID: sessionId,
+  }
+  const ownerProfileId = s.options?.profileId
+  if (typeof ownerProfileId === 'string' && ownerProfileId !== '') {
+    queryOptions.env.BAT_PROFILE_ID = ownerProfileId
+  } else {
+    delete queryOptions.env.BAT_PROFILE_ID
   }
   if (s.sdkSessionId) {
     queryOptions.resume = s.sdkSessionId

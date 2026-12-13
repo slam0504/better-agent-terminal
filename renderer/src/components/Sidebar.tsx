@@ -618,6 +618,7 @@ export function Sidebar({
           {activeProfileName && (
             <span
               className="sidebar-profile-badge"
+              data-testid="sidebar-profile-badge"
               onClick={onOpenProfiles}
               title={t('sidebar.clickToManageProfiles')}
             >
@@ -825,14 +826,14 @@ export function Sidebar({
       </details>
       <div className="sidebar-footer">
         <NotificationBell />
-        <button className="add-workspace-btn" onClick={onAddWorkspace}>
+        <button className="add-workspace-btn" data-testid="sidebar-add-workspace" onClick={onAddWorkspace}>
           {t('sidebar.addWorkspace')}
         </button>
         <div className="sidebar-footer-buttons">
-          <button className="settings-btn" onClick={onOpenProfiles}>
+          <button className="settings-btn" data-testid="sidebar-profiles" onClick={onOpenProfiles}>
             {t('sidebar.profiles')}
           </button>
-          <button className="settings-btn" onClick={onOpenSettings}>
+          <button className="settings-btn" data-testid="sidebar-settings" onClick={onOpenSettings}>
             {t('sidebar.settings')}
           </button>
         </div>

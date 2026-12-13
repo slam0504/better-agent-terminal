@@ -306,6 +306,7 @@ export function ThumbnailBar({
               <button
                 ref={addBtnRef}
                 className="thumbnail-add-btn"
+                data-testid="thumbnail-add"
                 onClick={() => {
                   setShowAddMenu(prev => {
                     if (!prev && addBtnRef.current) {
@@ -326,7 +327,7 @@ export function ThumbnailBar({
                 +
               </button>
               {isActive && showAddMenu && createPortal(
-                <div className="thumbnail-add-menu" ref={addMenuPopupRef} style={menuStyle}>
+                <div className="thumbnail-add-menu" data-testid="thumbnail-add-menu" ref={addMenuPopupRef} style={menuStyle}>
                   <div className="thumbnail-add-menu-section">Standard</div>
                   <div
                     className="thumbnail-add-menu-item"
@@ -339,6 +340,7 @@ export function ThumbnailBar({
                     <div
                       key={preset.id}
                       className="thumbnail-add-menu-item"
+                      data-testid={preset.id === 'claude-code' ? 'add-menu-claude-agent' : `add-menu-${preset.id}`}
                       onClick={() => { onAddAgent?.(preset.id); setShowAddMenu(false) }}
                     >
                       <span className="thumbnail-add-menu-icon" style={{ color: preset.color }}>{preset.icon}</span>

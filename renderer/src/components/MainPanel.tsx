@@ -164,6 +164,7 @@ export const MainPanel = memo(function MainPanel({ terminal, isActive, onClose, 
           {!isUnsupported && (
             <button
               className="action-btn"
+              data-testid="terminal-restart"
               onClick={() => onRestart(terminal.id)}
               title={t('terminal.restartTerminal')}
             >

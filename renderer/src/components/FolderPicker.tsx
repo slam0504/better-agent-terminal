@@ -257,10 +257,10 @@ export function FolderPicker({ initialPath, multiSelect = true, mode = 'folders'
 
   return (
     <div className="settings-overlay" onClick={onClose}>
-      <div className="settings-panel folder-picker" onClick={e => e.stopPropagation()} style={{ maxWidth: 760, width: '92%' }}>
+      <div className="settings-panel folder-picker" data-testid="folder-picker" onClick={e => e.stopPropagation()} style={{ maxWidth: 760, width: '92%' }}>
         <div className="settings-header">
           <h2>{title || t('folderPicker.title')}</h2>
-          <button className="settings-close" onClick={onClose}>&times;</button>
+          <button className="settings-close" data-testid="panel-close" onClick={onClose}>&times;</button>
         </div>
         <div className="settings-body" style={{ padding: 0, display: 'flex', minHeight: 420 }}>
           {/* Sidebar: quick locations */}
@@ -316,6 +316,7 @@ export function FolderPicker({ initialPath, multiSelect = true, mode = 'folders'
             <input
               type="text"
               className="profile-name-input"
+              data-testid="folderpicker-path-input"
               value={pathInput}
               onChange={e => setPathInput(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') handlePathInputSubmit() }}
@@ -325,6 +326,7 @@ export function FolderPicker({ initialPath, multiSelect = true, mode = 'folders'
             />
             <button
               className="profile-action-btn"
+              data-testid="folderpicker-go"
               onClick={handlePathInputSubmit}
               disabled={loading}
               style={{ flexShrink: 0 }}
@@ -377,7 +379,7 @@ export function FolderPicker({ initialPath, multiSelect = true, mode = 'folders'
                 }}
                 style={{ flex: 1 }}
               />
-              <button className="profile-action-btn" onClick={handleCreateFolder} disabled={!newFolderName.trim()}>
+              <button className="profile-action-btn" data-testid="folderpicker-create-btn" onClick={handleCreateFolder} disabled={!newFolderName.trim()}>
                 {t('common.create')}
               </button>
               <button className="profile-action-btn" onClick={() => { setCreating(false); setNewFolderName(''); setCreateError(null) }}>
@@ -443,6 +445,7 @@ export function FolderPicker({ initialPath, multiSelect = true, mode = 'folders'
               </button>
               <button
                 className="profile-action-btn"
+                data-testid="folderpicker-use-current"
                 onClick={handleConfirm}
                 disabled={loading || !!error || (mode === 'files' && selected.size === 0)}
               >

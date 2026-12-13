@@ -638,16 +638,17 @@ export function SettingsPanel({ onClose, isRemoteProfile = false, remoteOrigin =
 
   return (
     <div className="settings-overlay" onClick={onClose}>
-      <div className="settings-panel" onClick={e => e.stopPropagation()}>
+      <div className="settings-panel" data-testid="settings-panel" onClick={e => e.stopPropagation()}>
         <div className="settings-header">
           <h2>{t('settings.title')}</h2>
-          <button className="close-btn" onClick={onClose}>×</button>
+          <button className="close-btn" data-testid="panel-close" onClick={onClose}>×</button>
         </div>
 
         <div className="settings-tabs">
           {tabs.map(tab => (
             <button
               key={tab.id}
+              data-testid={`settings-tab-${tab.id}`}
               className={`settings-tab-btn${activeTab === tab.id ? ' active' : ''}`}
               onClick={() => setActiveTab(tab.id)}
             >
@@ -1112,6 +1113,7 @@ export function SettingsPanel({ onClose, isRemoteProfile = false, remoteOrigin =
                     </p>
                     <input
                       type="password"
+                      data-testid="settings-fugu-api-key"
                       value={fuguKey}
                       autoComplete="off"
                       placeholder="SAKANA_API_KEY"
@@ -1362,6 +1364,7 @@ Reference: https://github.com/ind-igo/cx`
                 <label>
                   <input
                     type="checkbox"
+                    data-testid="settings-remote-autostart"
                     checked={settings.remoteServerAutoStart === true}
                     onChange={e => settingsStore.setRemoteServerAutoStart(e.target.checked)}
                   />
@@ -1377,7 +1380,7 @@ Reference: https://github.com/ind-igo/cx`
                       {t('settings.serverRunningOnPort', { port: serverStatus.port })}
                       {serverStatus.bindInterface && ` [${serverStatus.bindInterface}]`}
                     </span>
-                    <button className="profile-action-btn danger" onClick={handleStopServer} style={{ marginLeft: 'auto' }}>
+                    <button className="profile-action-btn danger" data-testid="settings-remote-stop" onClick={handleStopServer} style={{ marginLeft: 'auto' }}>
                       {t('settings.stopServer')}
                     </button>
                   </div>
@@ -1385,7 +1388,7 @@ Reference: https://github.com/ind-igo/cx`
                     <div className="settings-group">
                       <label>{t('settings.connectionUrl', 'Connection URL')}</label>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <input type="text" readOnly value={connectionUrl} style={{ fontFamily: 'monospace', fontSize: 11, flex: 1 }} onClick={e => (e.target as HTMLInputElement).select()} />
+                        <input type="text" readOnly data-testid="settings-connection-url" value={connectionUrl} style={{ fontFamily: 'monospace', fontSize: 11, flex: 1 }} onClick={e => (e.target as HTMLInputElement).select()} />
                         <button className="profile-action-btn" onClick={() => navigator.clipboard.writeText(connectionUrl)} title="Copy connection URL">{t('common.copy')}</button>
                       </div>
                       <p style={{ fontSize: 11, color: '#8b949e', marginTop: 4, lineHeight: 1.4 }}>
@@ -1397,9 +1400,9 @@ Reference: https://github.com/ind-igo/cx`
                     <div className="settings-group">
                       <label>{t('settings.connectionToken')}</label>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <input type="text" readOnly value={serverToken} style={{ fontFamily: 'monospace', fontSize: 12, flex: 1 }} onClick={e => (e.target as HTMLInputElement).select()} />
+                        <input type="text" readOnly data-testid="settings-token-field" value={serverToken} style={{ fontFamily: 'monospace', fontSize: 12, flex: 1 }} onClick={e => (e.target as HTMLInputElement).select()} />
                         <button className="profile-action-btn" onClick={() => navigator.clipboard.writeText(serverToken)} title="Copy token">{t('common.copy')}</button>
-                        <button className="profile-action-btn danger" onClick={handleRotateToken} title={t('settings.rotateTokenHint', 'Generate a new token. The old token stops working and all connected clients are disconnected.')}>{t('settings.rotateToken', 'Change Token')}</button>
+                        <button className="profile-action-btn danger" data-testid="settings-rotate-token" onClick={handleRotateToken} title={t('settings.rotateTokenHint', 'Generate a new token. The old token stops working and all connected clients are disconnected.')}>{t('settings.rotateToken', 'Change Token')}</button>
                       </div>
                       <p style={{ fontSize: 11, color: '#8b949e', marginTop: 4, lineHeight: 1.4 }}>
                         {t('settings.rotateTokenHint', 'Generate a new token. The old token stops working and all connected clients are disconnected.')}
@@ -1410,7 +1413,7 @@ Reference: https://github.com/ind-igo/cx`
                     <div className="settings-group">
                       <label>{t('settings.certFingerprint', 'Certificate fingerprint (SHA-256)')}</label>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <input type="text" readOnly value={serverStatus.fingerprint} style={{ fontFamily: 'monospace', fontSize: 11, flex: 1 }} onClick={e => (e.target as HTMLInputElement).select()} />
+                        <input type="text" readOnly data-testid="settings-fingerprint-field" value={serverStatus.fingerprint} style={{ fontFamily: 'monospace', fontSize: 11, flex: 1 }} onClick={e => (e.target as HTMLInputElement).select()} />
                         <button className="profile-action-btn" onClick={() => navigator.clipboard.writeText(serverStatus.fingerprint || '')} title="Copy fingerprint">{t('common.copy')}</button>
                       </div>
                       <p style={{ fontSize: 11, color: '#8b949e', marginTop: 4, lineHeight: 1.4 }}>
@@ -1455,6 +1458,7 @@ Reference: https://github.com/ind-igo/cx`
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <input
                       type="number"
+                      data-testid="settings-remote-port"
                       value={serverPort}
                       onChange={e => {
                         setServerPort(e.target.value)
@@ -1465,6 +1469,7 @@ Reference: https://github.com/ind-igo/cx`
                       style={{ width: 80 }}
                     />
                     <select
+                      data-testid="settings-remote-bind"
                       value={bindInterface}
                       onChange={e => {
                         const value = e.target.value as BindInterface
@@ -1478,7 +1483,7 @@ Reference: https://github.com/ind-igo/cx`
                       <option value="tailscale">{t('settings.bindTailscale', 'Tailscale (tailnet only)')}</option>
                       <option value="all">{t('settings.bindAll', 'All interfaces (LAN / public)')}</option>
                     </select>
-                    <button className="profile-action-btn primary" onClick={handleStartServer}>{t('settings.startServer')}</button>
+                    <button className="profile-action-btn primary" data-testid="settings-remote-start" onClick={handleStartServer}>{t('settings.startServer')}</button>
                   </div>
                   <p style={{ fontSize: 11, color: '#d29922', marginTop: 6, lineHeight: 1.4 }}>{t('settings.serverWarning')}</p>
                 </div>
