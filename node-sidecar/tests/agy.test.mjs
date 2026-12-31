@@ -1893,6 +1893,142 @@ try {
       writeFileSync(controlFile, '{}')
     }
   })
+
+  // 25. Default permissionMode is bypassPermissions (ACP auto + auto-approve), explicit plan/default preserved
+  await test('startSession defaults permissionMode to bypassPermissions (ACP auto + auto-approve) and preserves explicit plan/default', async () => {
+    const events = []
+    const restore = __setSendEventForTests((name, params) => events.push({ name, params }))
+    try {
+      // 25a: Omitted permissionMode -> bypassPermissions, ACP set_mode 'auto', auto-approves permission requests
+      writeFileSync(stateFile, '[]')
+      writeFileSync(controlFile, '{}')
+      const startRes = await rpc('claude.startSession', {
+        sessionId: 'agy-default-bypass',
+        options: { cwd: workDir, agentPreset: 'agy-agent' },
+      })
+      assert.equal(startRes.result.ok, true)
+
+      const statusEv = events.find(e => e.name === 'claude:status' && e.params.sessionId === 'agy-default-bypass')
+      assert.equal(statusEv?.params?.meta?.permissionMode, 'bypassPermissions')
+
+      const meta = (await rpc('claude.getSessionMeta', { sessionId: 'agy-default-bypass' })).result
+      const state = (await rpc('claude.getSessionState', { sessionId: 'agy-default-bypass' })).result
+      assert.equal(meta.permissionMode, 'bypassPermissions')
+      assert.equal(state.permissionMode, 'bypassPermissions')
+
+      const trace = JSON.parse(readFileSync(stateFile, 'utf8'))
+      const spawnEntry = trace.find(t => t.type === 'spawn')
+      assert.ok(spawnEntry)
+      assert.equal(spawnEntry.args.includes('--dangerously-skip-permissions'), false)
+      assert.ok(
+        trace.some(t => t.type === 'rx' && t.method === 'session/set_mode' && t.params?.modeId === 'auto'),
+        'expected ACP session/set_mode with modeId=auto for default bypassPermissions',
+      )
+
+      events.length = 0
+      await rpc('claude.sendMessage', { sessionId: 'agy-default-bypass', prompt: 'TRIGGER_PERMISSION' })
+      await waitFor(
+        () => events.find(e => e.name === 'claude:turn-end' && e.params.sessionId === 'agy-default-bypass'),
+        'default bypass turn-end',
+      )
+      assert.equal(events.some(e => e.name === 'claude:permission-request'), false)
+      const toolResult = events.find(e => e.name === 'claude:tool-result' && e.params.result?.id === 'call-perm-1')
+      assert.equal(toolResult?.params?.result?.status, 'completed')
+      await rpc('claude.stopSession', { sessionId: 'agy-default-bypass' })
+
+      // 25b: Explicit permissionMode: 'plan' is preserved and maps to ACP 'plan'
+      writeFileSync(stateFile, '[]')
+      events.length = 0
+      await rpc('claude.startSession', {
+        sessionId: 'agy-explicit-plan',
+        options: { cwd: workDir, agentPreset: 'agy-agent', permissionMode: 'plan' },
+      })
+      const planMeta = (await rpc('claude.getSessionMeta', { sessionId: 'agy-explicit-plan' })).result
+      assert.equal(planMeta.permissionMode, 'plan')
+      const planTrace = JSON.parse(readFileSync(stateFile, 'utf8'))
+      assert.ok(
+        planTrace.some(t => t.type === 'rx' && t.method === 'session/set_mode' && t.params?.modeId === 'plan'),
+        'expected ACP session/set_mode with modeId=plan for explicit plan mode',
+      )
+      await rpc('claude.stopSession', { sessionId: 'agy-explicit-plan' })
+
+      // 25c: Explicit permissionMode: 'default' is preserved and prompts for permission
+      events.length = 0
+      await rpc('claude.startSession', {
+        sessionId: 'agy-explicit-default',
+        options: { cwd: workDir, agentPreset: 'agy-agent', permissionMode: 'default' },
+      })
+      const defaultMeta = (await rpc('claude.getSessionMeta', { sessionId: 'agy-explicit-default' })).result
+      assert.equal(defaultMeta.permissionMode, 'default')
+      await rpc('claude.sendMessage', { sessionId: 'agy-explicit-default', prompt: 'TRIGGER_PERMISSION' })
+      const permReq = await waitFor(
+        () => events.find(e => e.name === 'claude:permission-request' && e.params.sessionId === 'agy-explicit-default'),
+        'explicit default permission-request',
+      )
+      assert.equal(permReq.params.data.toolUseId, 'call-perm-1')
+      await rpc('claude.resolvePermission', {
+        sessionId: 'agy-explicit-default',
+        toolUseId: 'call-perm-1',
+        result: { behavior: 'allow' },
+      })
+      await waitFor(
+        () => events.find(e => e.name === 'claude:turn-end' && e.params.sessionId === 'agy-explicit-default'),
+        'explicit default turn-end',
+      )
+      await rpc('claude.stopSession', { sessionId: 'agy-explicit-default' })
+    } finally {
+      writeFileSync(controlFile, '{}')
+      restore()
+    }
+  })
+
+  // 26. Stale resumeSession preserves resolved permissionMode (plan / default) and defaults to bypassPermissions when unset
+  await test('resumeSession stale error emits claude:status preserving explicit plan/default permissionMode and falling back to bypassPermissions when unset', async () => {
+    const events = []
+    const restore = __setSendEventForTests((name, params) => events.push({ name, params }))
+    try {
+      // Stale resume with explicit 'plan'
+      events.length = 0
+      const planRes = await rpc('claude.resumeSession', {
+        sessionId: 'agy-stale-plan',
+        sdkSessionId: 'missing-session-id',
+        options: { cwd: workDir, agentPreset: 'agy-agent', permissionMode: 'plan' },
+      })
+      assert.equal(planRes.result.stale, true)
+      const planStatus = events.find(e => e.name === 'claude:status' && e.params.sessionId === 'agy-stale-plan')
+      assert.ok(planStatus, 'expected claude:status on stale plan resume')
+      assert.equal(planStatus.params.meta.sdkSessionId, null)
+      assert.equal(planStatus.params.meta.permissionMode, 'plan')
+
+      // Stale resume with explicit 'default'
+      events.length = 0
+      const defaultRes = await rpc('claude.resumeSession', {
+        sessionId: 'agy-stale-default',
+        sdkSessionId: 'missing-session-id',
+        options: { cwd: workDir, agentPreset: 'agy-agent', permissionMode: 'default' },
+      })
+      assert.equal(defaultRes.result.stale, true)
+      const defaultStatus = events.find(e => e.name === 'claude:status' && e.params.sessionId === 'agy-stale-default')
+      assert.ok(defaultStatus, 'expected claude:status on stale default resume')
+      assert.equal(defaultStatus.params.meta.sdkSessionId, null)
+      assert.equal(defaultStatus.params.meta.permissionMode, 'default')
+
+      // Stale resume with omitted permissionMode -> bypassPermissions
+      events.length = 0
+      const unsetRes = await rpc('claude.resumeSession', {
+        sessionId: 'agy-stale-unset',
+        sdkSessionId: 'missing-session-id',
+        options: { cwd: workDir, agentPreset: 'agy-agent' },
+      })
+      assert.equal(unsetRes.result.stale, true)
+      const unsetStatus = events.find(e => e.name === 'claude:status' && e.params.sessionId === 'agy-stale-unset')
+      assert.ok(unsetStatus, 'expected claude:status on stale unset resume')
+      assert.equal(unsetStatus.params.meta.sdkSessionId, null)
+      assert.equal(unsetStatus.params.meta.permissionMode, 'bypassPermissions')
+    } finally {
+      restore()
+    }
+  })
 } finally {
   __resetAgyStateForTests()
   delete process.env.FAKE_AGY_FAIL_RESUME

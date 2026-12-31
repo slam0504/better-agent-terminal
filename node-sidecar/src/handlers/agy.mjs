@@ -175,7 +175,7 @@ export function mapAgyModelAndEffort(selection, explicitEffort, knownModelsOrSes
 
 function makeMetadata(overrides = {}) {
   return {
-    permissionMode: 'default',
+    permissionMode: 'bypassPermissions',
     model: DEFAULT_AGY_MODEL,
     effort: DEFAULT_AGY_EFFORT,
     ultracode: false,
@@ -536,6 +536,7 @@ function handleLiveUpdate(session, sessionId, msg) {
         const host = hostSessions.get(sessionId)
         if (host) {
           host.permissionMode = mapped
+          host._agyPermissionMode = mapped
           saveSessionConfig(sessionId, host)
         }
         send('claude:modeChange', sessionId, 'mode', mapped)
@@ -947,7 +948,7 @@ export async function startAgySession(params) {
   const { model: initialModel, effort: initialEffortFromModel } = mapAgyModelAndEffort(options.model, options.effort)
   const permissionMode = typeof options.permissionMode === 'string' && options.permissionMode
     ? options.permissionMode
-    : 'default'
+    : 'bypassPermissions'
 
   const session = {
     state: { sessionId, messages: [], isStreaming: false, streamingText: '', streamingThinking: '' },
@@ -1021,12 +1022,17 @@ export async function startAgySession(params) {
       sessionId,
       options.model || null,
       options.effort || initialEffortFromModel || null,
-      options.permissionMode || null,
+      permissionMode,
     )
     if (sessions.get(sessionId) !== session) {
       await session.client?.close().catch(() => {})
       session.client = null
       return { ok: false, error: 'session stopped' }
+    }
+    const host = hostSessions.get(sessionId)
+    if (host) {
+      host.permissionMode = session.permissionMode
+      host._agyPermissionMode = session.permissionMode
     }
     emitStatus(session, sessionId)
     if (resumeId) {
@@ -1073,6 +1079,9 @@ export async function resumeAgySession(params) {
     return { ok: true, sessionId, sdkSessionId, alreadyLive: true }
   }
 
+  const priorPermissionMode = typeof existing?.permissionMode === 'string' && existing.permissionMode
+    ? existing.permissionMode
+    : null
   if (existing) {
     cancelPendingPrompts(existing, sessionId)
     await existing.client?.close({ sessionId: existing.acpSessionId }).catch(() => {})
@@ -1083,9 +1092,14 @@ export async function resumeAgySession(params) {
   const { cwd: effectiveCwd, worktreeInfo, warning } = await resolveEffectiveCwd(sessionId, { ...options, cwd })
   const { model: initialModel, effort: initialEffortFromModel } = mapAgyModelAndEffort(options.model, options.effort)
   const host = hostSessions.get(sessionId)
+  const hostPermissionMode = typeof host?._agyPermissionMode === 'string' && host._agyPermissionMode
+    ? host._agyPermissionMode
+    : (typeof host?.permissionMode === 'string' && host.permissionMode && host.permissionMode !== 'default'
+        ? host.permissionMode
+        : null)
   const permissionMode = typeof options.permissionMode === 'string' && options.permissionMode
     ? options.permissionMode
-    : (typeof host?.permissionMode === 'string' && host.permissionMode ? host.permissionMode : 'bypassPermissions')
+    : (priorPermissionMode || hostPermissionMode || 'bypassPermissions')
 
   const session = {
     state: { sessionId, messages: [], isStreaming: false, streamingText: '', streamingThinking: '' },
@@ -1167,6 +1181,11 @@ export async function resumeAgySession(params) {
       return { ok: false, error: 'session stopped' }
     }
     const items = session.state.messages
+    const liveHost = hostSessions.get(sessionId)
+    if (liveHost) {
+      liveHost.permissionMode = session.permissionMode
+      liveHost._agyPermissionMode = session.permissionMode
+    }
     send('claude:history', sessionId, 'items', items)
     emitStatus(session, sessionId)
     send('claude:resume-loading', sessionId, 'loading', false)
@@ -1185,7 +1204,7 @@ export async function resumeAgySession(params) {
     const msg = stringifyError(err)
     if (err?.code === -32002 || /session not found/i.test(msg)) {
       logWarn(`[agy:${sessionId.slice(0, 8)}] resumeSession stale sdkSessionId=${sdkSessionId}: ${msg}`)
-      send('claude:status', sessionId, 'meta', makeMetadata({ cwd: effectiveCwd, sdkSessionId: null }))
+      send('claude:status', sessionId, 'meta', makeMetadata({ cwd: effectiveCwd, sdkSessionId: null, permissionMode }))
       return { ok: true, sessionId, stale: true, requestedSdkSessionId: sdkSessionId }
     }
     logError(`[agy:${sessionId.slice(0, 8)}] resumeSession failed: ${msg}`)
@@ -1965,6 +1984,7 @@ export async function setAgyPermissionMode(params) {
     const prevAcpModeId = session.acpModeId
     const host = hostSessions.get(sessionId)
     const prevHostMode = host?.permissionMode
+    const prevHostAgyMode = host?._agyPermissionMode
     const acpMode = mapBatPermissionModeToAgy(mode)
     session.suppressNextModeEcho = acpMode
     try {
@@ -1982,6 +2002,9 @@ export async function setAgyPermissionMode(params) {
       if (host && prevHostMode !== undefined) {
         host.permissionMode = prevHostMode
       }
+      if (host && prevHostAgyMode !== undefined) {
+        host._agyPermissionMode = prevHostAgyMode
+      }
       throw err
     }
   }
@@ -1992,6 +2015,7 @@ export async function setAgyPermissionMode(params) {
   const host = hostSessions.get(sessionId)
   if (host) {
     host.permissionMode = mode
+    host._agyPermissionMode = mode
     saveSessionConfig(sessionId, host)
   }
 
@@ -2079,7 +2103,7 @@ export function getAgySessionState(params) {
   return {
     ...session.state,
     active: true,
-    permissionMode: session.permissionMode ?? 'default',
+    permissionMode: session.permissionMode ?? 'bypassPermissions',
     model: session.model ?? null,
     effort: session.effort ?? null,
     ultracode: false,

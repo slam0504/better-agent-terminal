@@ -34,6 +34,7 @@
     "test:codex-file-diff": "tsx tests/codex-file-diff.test.ts",
     "test:codex-agent-defaults": "tsx tests/codex-agent-defaults.test.ts",
     "test:agy-agent-defaults": "tsx tests/agy-agent-defaults.test.ts",
+    "test:agy-usage": "tsx tests/agy-usage.test.ts",
     "test:agent-context-transfer": "tsx tests/agent-context-transfer.test.ts",
     "test:message-dedupe": "tsx tests/message-dedupe.test.ts",
     "test:input-history-navigation": "tsx tests/input-history-navigation.test.ts",

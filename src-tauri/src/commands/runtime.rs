@@ -854,7 +854,7 @@ fn agy_candidates_with(
     candidates
 }
 
-fn agy_candidates(app: &HostContext) -> Vec<PathBuf> {
+pub(crate) fn agy_candidates(app: &HostContext) -> Vec<PathBuf> {
     let override_path = std::env::var("BAT_SIDECAR_AGY_BIN")
         .ok()
         .filter(|value| !value.trim().is_empty())
@@ -869,7 +869,7 @@ fn agy_candidates(app: &HostContext) -> Vec<PathBuf> {
     )
 }
 
-fn resolve_agy_status(app: &HostContext) -> Result<RuntimeItemStatus, String> {
+pub(crate) fn resolve_agy_status(app: &HostContext) -> Result<RuntimeItemStatus, String> {
     let candidates = agy_candidates(app);
     if let Some(path) = first_ready(candidates.clone(), &["--version"]) {
         return Ok(ready_status("agy", "system", path, &["--version"], false));

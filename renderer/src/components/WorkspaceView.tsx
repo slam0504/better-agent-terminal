@@ -14,7 +14,13 @@ import { NewTerminalQuickPick, type QuickPickChoice } from './NewTerminalQuickPi
 import { AgentPresetId, getAgentPreset, getVisiblePresets } from '../types/agent-presets'
 import { isSdkPanelKind, resolvePanelKind, shouldSkipPtyCreation } from '../utils/agent-panel-kind'
 import { isProcfileName } from '../utils/procfile-parser'
-import { getHostUsageSnapshot, subscribeHostUsage, type HostUsageSnapshot } from '../utils/claude-usage-cache'
+import {
+  getHostUsageSnapshot,
+  subscribeHostUsage,
+  type HostUsageSnapshot,
+  type HostUsageWindow,
+} from '../utils/claude-usage-cache'
+import { agyRemainingColor, agyRemainingFraction } from '../utils/agy-models'
 import {
   normalizeRemoteAuthCapabilities,
   supportsRemoteLogin,
@@ -129,6 +135,20 @@ interface WorkspaceViewProps {
   isActive: boolean
   isRemoteConnected?: boolean
   remoteHostLabel?: string
+  defaultAccountMenuOpen?: boolean
+}
+
+function initialAccountChipForTerminal(terminal: TerminalInstance | null): WorkspaceAccountChip | null {
+  if (!terminal?.agentPreset) return null
+  if (resolvePanelKind(terminal) === 'agy') {
+    return {
+      kind: 'agy',
+      label: 'Local',
+      title: 'Antigravity (local CLI auth)',
+      loggedIn: true,
+    }
+  }
+  return null
 }
 
 // Helper to get shell path from settings
@@ -211,8 +231,14 @@ export function clearInitializedWorkspaces(): void {
   initializedWorkspaces.clear()
 }
 
-export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals, focusedTerminalId, isActive, isRemoteConnected = false, remoteHostLabel }: Readonly<WorkspaceViewProps>) {
+export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals, focusedTerminalId, isActive, isRemoteConnected = false, remoteHostLabel, defaultAccountMenuOpen = false }: Readonly<WorkspaceViewProps>) {
   const { t, i18n } = useTranslation()
+  // Categorize terminals
+  const agentTerminal = terminals.find(t => t.agentPreset && t.agentPreset !== 'none')
+  const regularTerminals = terminals.filter(t => !t.agentPreset || t.agentPreset === 'none')
+  const focusedTerminal = terminals.find(t => t.id === focusedTerminalId)
+  const isAgentFocused = focusedTerminal?.agentPreset && focusedTerminal.agentPreset !== 'none'
+  const accountTerminal = focusedTerminal || agentTerminal || null
   const [showCloseConfirm, setShowCloseConfirm] = useState<string | null>(null)
   const [thumbnailSettings, setThumbnailSettings] = useState<ThumbnailSettings>(loadThumbnailSettings)
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(loadWorkspaceTab)
@@ -221,8 +247,8 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
   const [detectedProcfiles, setDetectedProcfiles] = useState<string[]>([])
   const [showProcfilePicker, setShowProcfilePicker] = useState(false)
   const [showQuickPick, setShowQuickPick] = useState(false)
-  const [accountChip, setAccountChip] = useState<WorkspaceAccountChip | null>(null)
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const [accountChip, setAccountChip] = useState<WorkspaceAccountChip | null>(() => initialAccountChipForTerminal(accountTerminal))
+  const [accountMenuOpen, setAccountMenuOpen] = useState(defaultAccountMenuOpen)
 
   useEffect(() => {
     if (isActive) return
@@ -232,20 +258,37 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
     setAccountMenuOpen(false)
   }, [isActive])
   // Host-wide usage snapshot for the account dropdown — provider follows the
-  // chip kind (claude vs codex). Fed by the Rust per-host poller; no polling
-  // from this component.
-  const [hostUsage, setHostUsage] = useState<HostUsageSnapshot | null>(null)
+  // chip kind (claude vs codex vs agy). Fed by the Rust per-host poller; no
+  // polling from this component.
+  const [hostUsage, setHostUsage] = useState<HostUsageSnapshot | null>(() => {
+    const provider = accountChip?.kind === 'agy'
+      ? 'agy'
+      : accountChip?.kind === 'codex'
+        ? 'codex'
+        : 'claude'
+    return getHostUsageSnapshot(provider)
+  })
   const [, setUsageTick] = useState(0)
   useEffect(() => {
-    if (accountChip?.kind === 'agy') {
-      setHostUsage(null)
-      return
-    }
-    const provider = accountChip?.kind === 'codex' ? 'codex' : 'claude'
+    const provider = accountChip?.kind === 'agy'
+      ? 'agy'
+      : accountChip?.kind === 'codex'
+        ? 'codex'
+        : 'claude'
     const apply = () => setHostUsage(getHostUsageSnapshot(provider))
     apply()
     return subscribeHostUsage(apply)
   }, [accountChip?.kind])
+  const lastLoggedAgyStaleRef = useRef<string | null>(null)
+  useEffect(() => {
+    const staleKey = hostUsage?.provider === 'agy' && hostUsage.stale
+      ? `${hostUsage.stale.reason}:${hostUsage.stale.retryAt ?? ''}`
+      : null
+    if (staleKey && staleKey !== lastLoggedAgyStaleRef.current) {
+      void host.debug.log(`[WorkspaceView] agy usage degraded reason=${hostUsage!.stale!.reason}`)
+    }
+    lastLoggedAgyStaleRef.current = staleKey
+  }, [hostUsage])
   // Keep the countdown text fresh while the menu is open.
   useEffect(() => {
     if (!accountMenuOpen) return
@@ -292,29 +335,114 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
     }
     return { pct: Math.round(w.utilization * 100), resetsAt }
   }
+  const renderStaleUsageRow = (stale: HostUsageSnapshot['stale']) => {
+    if (!stale) return null
+    const staleKey = stale.reason === 'rate_limited' ? 'usage.pausedRateLimited'
+      : stale.reason === 'unauthorized' ? 'usage.pausedUnauthorized'
+      : 'usage.pausedNetwork'
+    return (
+      <span className="workspace-account-menu-usage-row workspace-account-menu-usage-stale">
+        <span>⏸ {t(staleKey)}</span>
+        {stale.retryAt != null && stale.retryAt > Date.now() && (
+          <span>↻ {formatUsageRemaining(stale.retryAt - Date.now())}</span>
+        )}
+      </span>
+    )
+  }
+  const renderAgyWindowRow = (
+    label: '5h' | '7d',
+    win: HostUsageWindow | null | undefined,
+    groupName: string,
+  ) => {
+    const frac = agyRemainingFraction(win)
+    if (frac === null) return null
+    const exactPct = frac * 100
+    const displayPct = Math.round(exactPct)
+    const resetsAt = win?.resetsAt ?? null
+    const resetTitle = resetsAt != null ? ` · ↻ ${new Date(resetsAt).toLocaleString()}` : ''
+    return (
+      <span
+        key={label}
+        className="workspace-account-menu-usage-row"
+        title={`${groupName} · ${label} remaining: ${displayPct}%${resetTitle}`}
+      >
+        <span>{label}</span>
+        <span className="workspace-account-menu-usage-pct" style={{ color: agyRemainingColor(exactPct) }}>{displayPct}%</span>
+        {resetsAt != null && (
+          label === '7d'
+            ? <span>↻ {formatUsageRemaining(resetsAt - Date.now())} · {formatUsageResetAt(resetsAt)}</span>
+            : <span>↻ {formatUsageRemaining(resetsAt - Date.now())}</span>
+        )}
+      </span>
+    )
+  }
+  const renderAgyAccountUsage = (snap: HostUsageSnapshot) => {
+    const groupsToRender: Array<{
+      key: string
+      name: string
+      fiveHour: HostUsageWindow | null
+      sevenDay: HostUsageWindow | null
+    }> = []
+    if (snap.groups?.gemini) {
+      groupsToRender.push({
+        key: 'gemini',
+        name: snap.groups.gemini.name || 'Gemini Models',
+        fiveHour: snap.groups.gemini.fiveHour,
+        sevenDay: snap.groups.gemini.sevenDay,
+      })
+    }
+    if (snap.groups?.thirdParty) {
+      groupsToRender.push({
+        key: 'thirdParty',
+        name: snap.groups.thirdParty.name || 'Claude and GPT models',
+        fiveHour: snap.groups.thirdParty.fiveHour,
+        sevenDay: snap.groups.thirdParty.sevenDay,
+      })
+    }
+    if (groupsToRender.length === 0 && (snap.fiveHour || snap.sevenDay)) {
+      groupsToRender.push({
+        key: 'default',
+        name: 'Gemini Models',
+        fiveHour: snap.fiveHour,
+        sevenDay: snap.sevenDay,
+      })
+    }
+    const stale = snap.stale ?? null
+    if (groupsToRender.length === 0 && !stale) return null
+    return (
+      <span className="workspace-account-menu-usage-lines">
+        {renderStaleUsageRow(stale)}
+        {groupsToRender.map(group => {
+          const fiveRow = renderAgyWindowRow('5h', group.fiveHour, group.name)
+          const sevenRow = renderAgyWindowRow('7d', group.sevenDay, group.name)
+          if (!fiveRow && !sevenRow) return null
+          return (
+            <span key={group.key} className="workspace-account-menu-usage-lines">
+              <span className="workspace-account-menu-path">{group.name}</span>
+              {fiveRow}
+              {sevenRow}
+            </span>
+          )
+        })}
+      </span>
+    )
+  }
   // Per-account usage lines rendered inside each menu row:
   //   5h 0%  ↻ in 4h 56m
   //   7d 19% ↻ in 2d 12h · Mon 10:59
   const renderAccountUsage = (snap: Record<string, unknown> | HostUsageSnapshot | null | undefined) => {
+    if (snap && 'provider' in snap && snap.provider === 'agy') {
+      return renderAgyAccountUsage(snap as HostUsageSnapshot)
+    }
     const fiveHour = usageWindowOf(snap, 'fiveHour')
     const sevenDay = usageWindowOf(snap, 'sevenDay')
     if (!fiveHour && !sevenDay) return null
     // Host poller backing off (429 / expired login / network): keep the last
     // read visible and say why it is not refreshing, instead of going silent.
     const stale = (snap as Partial<HostUsageSnapshot>).stale ?? null
-    const staleKey = stale?.reason === 'rate_limited' ? 'usage.pausedRateLimited'
-      : stale?.reason === 'unauthorized' ? 'usage.pausedUnauthorized'
-      : 'usage.pausedNetwork'
     return (
       <span className="workspace-account-menu-usage-lines">
-        {stale && (
-          <span className="workspace-account-menu-usage-row workspace-account-menu-usage-stale">
-            <span>⏸ {t(staleKey)}</span>
-            {stale.retryAt != null && stale.retryAt > Date.now() && (
-              <span>↻ {formatUsageRemaining(stale.retryAt - Date.now())}</span>
-            )}
-          </span>
-        )}
+        {renderStaleUsageRow(stale)}
         {fiveHour && (
           <span className="workspace-account-menu-usage-row" title={fiveHour.resetsAt ? new Date(fiveHour.resetsAt).toLocaleString() : undefined}>
             <span>5h</span>
@@ -525,13 +653,6 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
       return updated
     })
   }, [])
-
-  // Categorize terminals
-  const agentTerminal = terminals.find(t => t.agentPreset && t.agentPreset !== 'none')
-  const regularTerminals = terminals.filter(t => !t.agentPreset || t.agentPreset === 'none')
-  const focusedTerminal = terminals.find(t => t.id === focusedTerminalId)
-  const isAgentFocused = focusedTerminal?.agentPreset && focusedTerminal.agentPreset !== 'none'
-  const accountTerminal = focusedTerminal || agentTerminal || null
 
   const refreshAccountChip = useCallback(async () => {
     const preset = accountTerminal?.agentPreset
@@ -1393,7 +1514,7 @@ export const WorkspaceView = memo(function WorkspaceView({ workspace, terminals,
                     {accountChip.plan && (
                       <span className="workspace-account-menu-path">{accountChip.plan}</span>
                     )}
-                    {accountChip.kind !== 'agy' && renderAccountUsage(hostUsage)}
+                    {renderAccountUsage(hostUsage)}
                   </div>
                 )}
                 {accountChip.kind !== 'agy' && (accountChip.accounts || []).map(account => (

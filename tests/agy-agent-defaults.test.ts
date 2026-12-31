@@ -1,4 +1,7 @@
 import * as assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 type TauriInvoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 
@@ -28,6 +31,11 @@ let persistedSettings: string | null = null
 async function main() {
   const { settingsStore } = await import('../renderer/src/stores/settings-store.ts')
   const { workspaceStore } = await import('../renderer/src/stores/workspace-store.ts')
+  const {
+    DEFAULT_PERMISSION_MODE,
+    PERMISSION_MODES,
+    normalizePermissionMode,
+  } = await import('../renderer/src/utils/permission-modes.ts')
   const {
     AGY_EFFORT_LEVELS,
     AGY_MODELS,
@@ -124,6 +132,116 @@ async function main() {
   assert.equal(settingsStore.getSettings().defaultAgyModel, 'gemini-4-neon')
   assert.equal(settingsStore.getSettings().defaultAgyModelCustom, undefined)
   assert.equal(settingsStore.getSettings().defaultAgyEffort, 'medium')
+
+  // 5. Permission mode defaults, persistence, cycle gating, and CLI safety
+  assert.equal(DEFAULT_PERMISSION_MODE, 'bypassPermissions')
+  assert.equal(first.permissionMode, undefined, 'fresh agy-agent terminal should leave permissionMode unset on store')
+  assert.equal(second.permissionMode, undefined, 'fresh agy-agent-worktree terminal should leave permissionMode unset on store')
+  assert.equal(
+    normalizePermissionMode(first.permissionMode),
+    'bypassPermissions',
+    'fresh agy-agent terminal must normalize unset permissionMode to bypassPermissions',
+  )
+  assert.equal(
+    normalizePermissionMode(second.permissionMode),
+    'bypassPermissions',
+    'fresh agy-agent-worktree terminal must normalize unset permissionMode to bypassPermissions',
+  )
+
+  workspaceStore.updateTerminalPermissionMode(first.id, 'plan')
+  assert.equal(
+    normalizePermissionMode(workspaceStore.getState().terminals.find(t => t.id === first.id)?.permissionMode),
+    'plan',
+    'saved plan mode on agy-agent must survive normalizePermissionMode verbatim',
+  )
+  workspaceStore.updateTerminalPermissionMode(second.id, 'default')
+  assert.equal(
+    normalizePermissionMode(workspaceStore.getState().terminals.find(t => t.id === second.id)?.permissionMode),
+    'default',
+    'saved default mode on agy-agent-worktree must survive normalizePermissionMode verbatim',
+  )
+
+  // Workspace restore preserves saved agy permission modes while keeping unset tabs undefined
+  const applySerializedData = (workspaceStore as unknown as {
+    applySerializedData(data: string): void
+  }).applySerializedData.bind(workspaceStore)
+  applySerializedData(JSON.stringify({
+    workspaces: [{ id: 'ws-agy', name: 'Agy', folderPath: '/agy', createdAt: 1 }],
+    activeWorkspaceId: 'ws-agy',
+    activeTerminalId: 'agy-fresh',
+    terminals: [
+      { id: 'agy-fresh', workspaceId: 'ws-agy', type: 'terminal', agentPreset: 'agy-agent', title: 'Fresh', cwd: '/agy' },
+      { id: 'agy-plan', workspaceId: 'ws-agy', type: 'terminal', agentPreset: 'agy-agent', title: 'Plan', cwd: '/agy', permissionMode: 'plan' },
+      { id: 'agy-wt-default', workspaceId: 'ws-agy', type: 'terminal', agentPreset: 'agy-agent-worktree', title: 'WT', cwd: '/agy', permissionMode: 'default' },
+    ],
+  }))
+  const findTerm = (id: string) => workspaceStore.getState().terminals.find(t => t.id === id)
+  assert.equal(findTerm('agy-fresh')?.permissionMode, undefined)
+  assert.equal(normalizePermissionMode(findTerm('agy-fresh')?.permissionMode), 'bypassPermissions')
+  assert.equal(normalizePermissionMode(findTerm('agy-plan')?.permissionMode), 'plan')
+  assert.equal(normalizePermissionMode(findTerm('agy-wt-default')?.permissionMode), 'default')
+
+  // AgyAgentPanel uses normalizePermissionMode (not || 'default') and gates cycle on allowBypassPermissions
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const agyPanelSrc = readFileSync(resolve(repoRoot, 'renderer/src/components/AgyAgentPanel.tsx'), 'utf8')
+  const agyHandlerSrc = readFileSync(resolve(repoRoot, 'node-sidecar/src/handlers/agy.mjs'), 'utf8')
+  const agyAcpSrc = readFileSync(resolve(repoRoot, 'node-sidecar/src/runtimes/agy-acp.mjs'), 'utf8')
+
+  assert.match(
+    agyPanelSrc,
+    /import\s+\{[^}]*\bnormalizePermissionMode\b[^}]*\}\s+from\s+'\.\.\/utils\/permission-modes'/,
+    'AgyAgentPanel.tsx must import normalizePermissionMode from ../utils/permission-modes',
+  )
+  assert.match(
+    agyPanelSrc,
+    /useState<string>\(\(\)\s*=>\s*\{[\s\S]*?return\s+normalizePermissionMode\(tState\?\.permissionMode\)/,
+    'AgyAgentPanel.tsx must initialize permissionMode via normalizePermissionMode(tState?.permissionMode)',
+  )
+  assert.equal(
+    agyPanelSrc.includes("tState?.permissionMode || 'default'"),
+    false,
+    "AgyAgentPanel.tsx must not fall back to 'default' when permissionMode is unset",
+  )
+  assert.match(
+    agyPanelSrc,
+    /const allowBypass = settingsStore\.getSettings\(\)\.allowBypassPermissions[\s\S]*?filter\(m => m !== 'bypassPermissions' && m !== 'bypassPlan'\)/,
+    'AgyAgentPanel.tsx cycle handler must respect settingsStore.getSettings().allowBypassPermissions',
+  )
+
+  // Verify cycle stepping when allowBypassPermissions is false vs true
+  const cycleNext = (current: string, allowBypass: boolean) => {
+    const availableModes = allowBypass
+      ? PERMISSION_MODES
+      : PERMISSION_MODES.filter(m => m !== 'bypassPermissions' && m !== 'bypassPlan')
+    const idx = availableModes.indexOf(current as typeof PERMISSION_MODES[number])
+    return availableModes[(idx + 1) % availableModes.length]
+  }
+  assert.equal(cycleNext('bypassPermissions', false), 'default', 'cycling from bypassPermissions when allowBypass=false must land on default')
+  const visitedNoBypass: string[] = []
+  let cur = 'bypassPermissions'
+  for (let i = 0; i < 6; i++) {
+    cur = cycleNext(cur, false)
+    visitedNoBypass.push(cur)
+  }
+  assert.deepEqual(visitedNoBypass, ['default', 'auto', 'acceptEdits', 'dontAsk', 'plan', 'default'])
+  assert.equal(visitedNoBypass.includes('bypassPermissions'), false)
+  assert.equal(visitedNoBypass.includes('bypassPlan'), false)
+  assert.equal(cycleNext('bypassPermissions', true), 'bypassPlan')
+  assert.equal(cycleNext('bypassPlan', true), 'plan')
+  assert.equal(cycleNext('plan', true), 'default')
+
+  // Guard: never pass --dangerously-skip-permissions to agy CLI
+  for (const [label, src] of [
+    ['AgyAgentPanel.tsx', agyPanelSrc],
+    ['agy.mjs', agyHandlerSrc],
+    ['agy-acp.mjs', agyAcpSrc],
+  ]) {
+    assert.equal(
+      src.includes('--dangerously-skip-permissions'),
+      false,
+      `${label} must never pass --dangerously-skip-permissions`,
+    )
+  }
 
   console.log('Agy agent defaults: passed')
 }

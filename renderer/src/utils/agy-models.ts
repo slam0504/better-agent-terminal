@@ -1,5 +1,6 @@
 import type { AgyEffortLevel } from '../types'
 import { AGY_EFFORT_LEVELS as AGY_EFFORT_LEVELS_SOURCE } from '../types'
+import type { AgyQuotaGroupKey, HostUsageSnapshot, HostUsageWindow } from './claude-usage-cache'
 
 export type AgyModelInfo = {
   value: string
@@ -81,4 +82,126 @@ export function displayNameForAgyModel(model?: string): string {
   const { model: base } = splitAgyModelSelection(model)
   const baseFound = AGY_MODELS.find(m => m.value === base)
   return baseFound?.displayName || model
+}
+
+const DEFAULT_AGY_GROUP_NAMES: Record<AgyQuotaGroupKey, string> = {
+  gemini: 'Gemini Models',
+  thirdParty: 'Claude and GPT models',
+}
+
+export interface ResolvedAgyUsageGroup {
+  groupKey: AgyQuotaGroupKey
+  groupName: string
+  fiveHour: HostUsageWindow | null
+  sevenDay: HostUsageWindow | null
+}
+
+export interface AgyUsageBadge {
+  text: string
+  color: string
+  title: string
+  remainingPct: number
+}
+
+/** Map an Agy model ID to its corresponding Antigravity quota group. */
+export function agyQuotaGroupForModel(modelId?: string | null): AgyQuotaGroupKey {
+  const normalized = typeof modelId === 'string' ? modelId.trim() : ''
+  if (!normalized) return 'gemini'
+  if (/^claude-/i.test(normalized) || /^gpt-/i.test(normalized) || /\bclaude\b/i.test(normalized) || /\bgpt\b/i.test(normalized)) {
+    return 'thirdParty'
+  }
+  return 'gemini'
+}
+
+/** Resolve the active quota group from an Agy usage snapshot with graceful fallback. */
+export function resolveAgyUsageGroup(
+  snapshot: HostUsageSnapshot | null,
+  modelId?: string | null,
+): ResolvedAgyUsageGroup | null {
+  if (!snapshot) return null
+  const desiredKey = agyQuotaGroupForModel(modelId)
+  const fallbackKey: AgyQuotaGroupKey = desiredKey === 'gemini' ? 'thirdParty' : 'gemini'
+  const desiredGroup = snapshot.groups?.[desiredKey]
+  if (desiredGroup) {
+    return {
+      groupKey: desiredKey,
+      groupName: desiredGroup.name || DEFAULT_AGY_GROUP_NAMES[desiredKey],
+      fiveHour: desiredGroup.fiveHour ?? null,
+      sevenDay: desiredGroup.sevenDay ?? null,
+    }
+  }
+  const fallbackGroup = snapshot.groups?.[fallbackKey]
+  if (fallbackGroup) {
+    return {
+      groupKey: fallbackKey,
+      groupName: fallbackGroup.name || DEFAULT_AGY_GROUP_NAMES[fallbackKey],
+      fiveHour: fallbackGroup.fiveHour ?? null,
+      sevenDay: fallbackGroup.sevenDay ?? null,
+    }
+  }
+  if (snapshot.fiveHour || snapshot.sevenDay) {
+    return {
+      groupKey: desiredKey,
+      groupName: DEFAULT_AGY_GROUP_NAMES[desiredKey],
+      fiveHour: snapshot.fiveHour ?? null,
+      sevenDay: snapshot.sevenDay ?? null,
+    }
+  }
+  return null
+}
+
+/** Compute clamped unrounded remaining fraction [0, 1] from a usage window. */
+export function agyRemainingFraction(window: HostUsageWindow | null | undefined): number | null {
+  if (!window) return null
+  let frac: number | null = null
+  if (typeof window.remaining === 'number' && Number.isFinite(window.remaining)) {
+    frac = window.remaining
+  } else if (typeof window.utilization === 'number' && Number.isFinite(window.utilization)) {
+    frac = 1 - window.utilization
+  }
+  if (frac === null) return null
+  return Math.min(1, Math.max(0, frac))
+}
+
+/** Compute rounded remaining percentage [0, 100] from a usage window. */
+export function agyRemainingPercent(window: HostUsageWindow | null | undefined): number | null {
+  const frac = agyRemainingFraction(window)
+  if (frac === null) return null
+  return Math.min(100, Math.max(0, Math.round(frac * 100)))
+}
+
+/** Color threshold for unrounded remaining quota percentage: <=20 red, <=50 yellow, >50 green. */
+export function agyRemainingColor(remainingPct: number): string {
+  if (remainingPct <= 20) return '#e05252'
+  if (remainingPct <= 50) return '#e6a700'
+  return '#89ca78'
+}
+
+/** Format remaining duration until reset matching Claude/Codex statusline style. */
+export function formatAgyResetRemaining(resetsAt: number, now: number = Date.now()): string {
+  const ms = resetsAt - now
+  if (!Number.isFinite(ms) || ms <= 0) return 'now'
+  const h = Math.floor(ms / 3_600_000)
+  const m = Math.floor((ms % 3_600_000) / 60_000)
+  if (h > 24) return `${Math.floor(h / 24)}d${h % 24}h`
+  if (h > 0) return `${h}h${m}m`
+  return `${m}m`
+}
+
+/** Format a single Agy quota window badge (`5h:89%`) with color and tooltip. */
+export function formatAgyUsageBadge(
+  windowKey: '5h' | '7d',
+  window: HostUsageWindow | null | undefined,
+  groupName: string,
+): AgyUsageBadge | null {
+  const frac = agyRemainingFraction(window)
+  if (frac === null) return null
+  const exactPct = frac * 100
+  const displayPct = Math.round(exactPct)
+  return {
+    text: `${windowKey}:${displayPct}%`,
+    color: agyRemainingColor(exactPct),
+    title: `${groupName} · ${windowKey} remaining: ${displayPct}%`,
+    remainingPct: displayPct,
+  }
 }

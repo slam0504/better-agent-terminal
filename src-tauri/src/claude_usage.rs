@@ -26,12 +26,17 @@
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::ffi::OsString;
+use std::fmt;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use crate::event_hub::publish_runtime_event;
 use crate::host_context::HostContext;
 use crate::log_file::append_line;
+use crate::subprocess::hide_console_window;
 
 // Persisted diagnostics follow the project convention: append to
 // <app-data>/logs/debug.log (same file the renderer logger uses).
@@ -580,12 +585,460 @@ fn poll_codex_once(ctx: &HostContext) -> Duration {
     POLL_INTERVAL
 }
 
-/// Spawn the host-wide poll thread. Call once from host setup — desktop `setup`
+// ---- AGY (dedicated poll thread — isolated from Claude/Codex) --------------
+//
+// Antigravity CLI (`agy usage --json`) reports per-group quota buckets
+// (`Gemini Models` and `Claude and GPT models`) with `remaining_fraction` and
+// optional `reset_time`. It runs on its own thread with an explicit subprocess
+// timeout so a slow or hanging `agy` binary can never stall Claude or Codex.
+
+const AGY_COMMAND_TIMEOUT: Duration = FETCH_TIMEOUT;
+
+#[derive(Debug, PartialEq, Eq)]
+enum AgyPollError {
+    Spawn(String),
+    Wait(String),
+    Timeout,
+    Unauthorized(String),
+    NonZeroExit { code: Option<i32>, detail: String },
+    InvalidJson(String),
+    SchemaDrift,
+}
+
+impl fmt::Display for AgyPollError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Spawn(err) => write!(f, "spawn error: {err}"),
+            Self::Wait(err) => write!(f, "wait error: {err}"),
+            Self::Timeout => write!(f, "command timed out"),
+            Self::Unauthorized(detail) => write!(f, "unauthorized: {detail}"),
+            Self::NonZeroExit { code, detail } => {
+                write!(f, "exited with {:?}: {detail}", code)
+            }
+            Self::InvalidJson(err) => write!(f, "invalid json: {err}"),
+            Self::SchemaDrift => write!(f, "response had no usable windows (schema drift?)"),
+        }
+    }
+}
+
+fn normalize_agy_remaining(raw: f64) -> Option<(f64, f64)> {
+    if !raw.is_finite() {
+        return None;
+    }
+    let remaining = raw.clamp(0.0, 1.0);
+    let utilization = (1.0 - remaining).clamp(0.0, 1.0);
+    Some((remaining, utilization))
+}
+
+fn classify_agy_group(name: Option<&str>, buckets: &[Value]) -> Option<&'static str> {
+    let name_lower = name.map(|s| s.to_ascii_lowercase());
+    let has_bucket_prefix = |prefix: &str| {
+        buckets.iter().any(|bucket| {
+            bucket
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.to_ascii_lowercase().starts_with(prefix))
+        })
+    };
+    if name_lower
+        .as_deref()
+        .is_some_and(|n| n.contains("gemini"))
+        || has_bucket_prefix("gemini-")
+    {
+        return Some("gemini");
+    }
+    if name_lower
+        .as_deref()
+        .is_some_and(|n| n.contains("claude") || n.contains("gpt") || n.contains("3p"))
+        || has_bucket_prefix("3p-")
+    {
+        return Some("thirdParty");
+    }
+    None
+}
+
+fn normalize_agy_bucket(bucket: &Value) -> Option<(&'static str, Value)> {
+    let obj = bucket.as_object()?;
+    let window_key = match obj.get("window").and_then(Value::as_str)? {
+        "5h" => "fiveHour",
+        "weekly" => "sevenDay",
+        _ => return None,
+    };
+    let raw_remaining = obj.get("remaining_fraction").and_then(Value::as_f64)?;
+    let (remaining, utilization) = normalize_agy_remaining(raw_remaining)?;
+    let resets_at = obj
+        .get("reset_time")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    Some((
+        window_key,
+        json!({
+            "utilization": utilization,
+            "remaining": remaining,
+            "resetsAt": resets_at,
+        }),
+    ))
+}
+
+/// Pure; unit-tested. Normalizes `agy usage --json` output into the canonical
+/// `provider: "agy"` usage snapshot (without `fetchedAt`). Returns `None` on
+/// non-SUCCESS status or when neither `gemini` nor `thirdParty` carries a
+/// usable window.
+pub fn normalize_agy_usage_response(data: &Value) -> Option<Value> {
+    if let Some(status) = data.get("status") {
+        if status.as_str() != Some("SUCCESS") {
+            return None;
+        }
+    }
+    let groups_array = data
+        .get("command")
+        .and_then(|c| c.get("data"))
+        .and_then(|d| d.get("groups"))
+        .or_else(|| data.get("data").and_then(|d| d.get("groups")))
+        .or_else(|| data.get("groups"))
+        .and_then(Value::as_array)?;
+
+    let mut gemini: Option<Value> = None;
+    let mut third_party: Option<Value> = None;
+
+    for group in groups_array {
+        let Some(obj) = group.as_object() else {
+            continue;
+        };
+        let Some(buckets) = obj.get("buckets").and_then(Value::as_array) else {
+            continue;
+        };
+        let raw_name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty());
+        let Some(group_key) = classify_agy_group(raw_name, buckets) else {
+            continue;
+        };
+
+        let mut five_hour: Option<Value> = None;
+        let mut seven_day: Option<Value> = None;
+        for bucket in buckets {
+            if let Some((window_key, normalized)) = normalize_agy_bucket(bucket) {
+                match window_key {
+                    "fiveHour" => five_hour = Some(normalized),
+                    "sevenDay" => seven_day = Some(normalized),
+                    _ => {}
+                }
+            }
+        }
+        if five_hour.is_none() && seven_day.is_none() {
+            continue;
+        }
+        let display_name = raw_name.unwrap_or(if group_key == "gemini" {
+            "Gemini Models"
+        } else {
+            "Claude and GPT models"
+        });
+        let group_value = json!({
+            "name": display_name,
+            "fiveHour": five_hour,
+            "sevenDay": seven_day,
+        });
+        match group_key {
+            "gemini" => gemini = Some(group_value),
+            "thirdParty" => third_party = Some(group_value),
+            _ => {}
+        }
+    }
+
+    let primary = gemini.as_ref().or(third_party.as_ref())?;
+    let top_five_hour = primary.get("fiveHour").cloned().unwrap_or(Value::Null);
+    let top_seven_day = primary.get("sevenDay").cloned().unwrap_or(Value::Null);
+
+    let mut groups_map = serde_json::Map::new();
+    if let Some(g) = gemini {
+        groups_map.insert("gemini".into(), g);
+    }
+    if let Some(tp) = third_party {
+        groups_map.insert("thirdParty".into(), tp);
+    }
+
+    Some(json!({
+        "provider": "agy",
+        "fiveHour": top_five_hour,
+        "sevenDay": top_seven_day,
+        "groups": Value::Object(groups_map),
+        "planType": Value::Null,
+        "accountEmail": Value::Null,
+    }))
+}
+
+/// Pure helper: parses raw JSON bytes from `agy usage --json` and normalizes
+/// into the canonical `provider: "agy"` snapshot.
+fn parse_agy_usage_bytes(stdout: &[u8]) -> Result<Value, AgyPollError> {
+    let parsed: Value = serde_json::from_slice(stdout)
+        .map_err(|err| AgyPollError::InvalidJson(err.to_string()))?;
+    if let Some(snapshot) = normalize_agy_usage_response(&parsed) {
+        return Ok(snapshot);
+    }
+    if parsed
+        .get("status")
+        .is_some_and(|status| status.as_str() != Some("SUCCESS"))
+    {
+        let raw = String::from_utf8_lossy(stdout);
+        if is_agy_auth_error(&raw) {
+            return Err(AgyPollError::Unauthorized(first_nonempty_line(&raw)));
+        }
+    }
+    Err(AgyPollError::SchemaDrift)
+}
+
+fn sanitized_agy_env<I, K, V>(vars: I) -> Vec<(OsString, OsString)>
+where
+    I: IntoIterator<Item = (K, V)>,
+    K: Into<OsString>,
+    V: Into<OsString>,
+{
+    vars.into_iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .filter(|(k, _)| {
+            !k.to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("ANTIGRAVITY_")
+        })
+        .collect()
+}
+
+fn is_agy_auth_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "login",
+        "log in",
+        "logged out",
+        "not logged",
+        "unauthenticated",
+        "unauthorized",
+        "auth",
+        "sign in",
+        "signin",
+        "credential",
+        "token expired",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn first_nonempty_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn classify_agy_process_output(output: &Output) -> Result<Value, AgyPollError> {
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let combined = format!("{stderr}\n{stdout}");
+        let detail = first_nonempty_line(&stderr);
+        let detail = if detail.is_empty() {
+            first_nonempty_line(&stdout)
+        } else {
+            detail
+        };
+        if is_agy_auth_error(&combined) {
+            return Err(AgyPollError::Unauthorized(detail));
+        }
+        return Err(AgyPollError::NonZeroExit {
+            code: output.status.code(),
+            detail,
+        });
+    }
+    parse_agy_usage_bytes(&output.stdout)
+}
+
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    // POSIX `kill(pid_t, int)` is provided by libc (linked by `std` on Unix)
+    // and SIGKILL is 9 across Unix targets. Because the child is spawned with
+    // `process_group(0)`, its PID is the process-group ID; signalling `-pgid`
+    // terminates any descendant still holding inherited pipe descriptors open.
+    extern "C" {
+        fn kill(pid: std::ffi::c_int, sig: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    const SIGKILL: std::ffi::c_int = 9;
+    if let Ok(pgid) = std::ffi::c_int::try_from(pid) {
+        if pgid > 1 {
+            // SAFETY: FFI call to POSIX `kill` targeting only the dedicated
+            // process group created for this child (`pgid > 1` guarantees we
+            // never signal 0 or -1).
+            unsafe {
+                kill(-pgid, SIGKILL);
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_pid: u32) {}
+
+fn spawn_pipe_reader<R: Read + Send + 'static>(pipe: Option<R>) -> Option<mpsc::Receiver<Vec<u8>>> {
+    pipe.map(|mut reader| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = reader.read_to_end(&mut buf);
+            let _ = tx.send(buf);
+        });
+        rx
+    })
+}
+
+fn recv_pipe_before_deadline(
+    rx: Option<mpsc::Receiver<Vec<u8>>>,
+    deadline: Instant,
+) -> Result<Vec<u8>, ()> {
+    let Some(rx) = rx else {
+        return Ok(Vec::new());
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    match rx.recv_timeout(remaining) {
+        Ok(bytes) => Ok(bytes),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(()),
+    }
+}
+
+fn run_command_with_timeout(
+    bin: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Output, AgyPollError> {
+    let mut command = Command::new(bin);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_clear()
+        .envs(sanitized_agy_env(std::env::vars_os()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    hide_console_window(&mut command);
+
+    let mut child = command
+        .spawn()
+        .map_err(|err| AgyPollError::Spawn(err.to_string()))?;
+    let child_pid = child.id();
+
+    // Drain stdout and stderr concurrently so large outputs can never deadlock
+    // the child on a full OS pipe buffer while we wait for exit. Delivering
+    // results over channels lets collection share the same `deadline` without
+    // blocking forever in `JoinHandle::join` if a descendant keeps a pipe open.
+    let stdout_rx = spawn_pipe_reader(child.stdout.take());
+    let stderr_rx = spawn_pipe_reader(child.stderr.take());
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    kill_process_group(child_pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(AgyPollError::Timeout);
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(25)));
+            }
+            Err(err) => {
+                kill_process_group(child_pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AgyPollError::Wait(err.to_string()));
+            }
+        }
+    };
+
+    let stdout = match recv_pipe_before_deadline(stdout_rx, deadline) {
+        Ok(bytes) => bytes,
+        Err(()) => {
+            kill_process_group(child_pid);
+            let _ = child.kill();
+            return Err(AgyPollError::Timeout);
+        }
+    };
+    let stderr = match recv_pipe_before_deadline(stderr_rx, deadline) {
+        Ok(bytes) => bytes,
+        Err(()) => {
+            kill_process_group(child_pid);
+            let _ = child.kill();
+            return Err(AgyPollError::Timeout);
+        }
+    };
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn find_agy_binary(ctx: &HostContext) -> Option<PathBuf> {
+    crate::commands::runtime::agy_candidates(ctx)
+        .into_iter()
+        .find(|path| path.is_file())
+}
+
+fn poll_agy_once(ctx: &HostContext) -> Duration {
+    let Some(bin) = find_agy_binary(ctx) else {
+        // Silent degradation when agy is not installed; only mark stale if a
+        // prior snapshot existed.
+        publish_stale(ctx, "agy", "network", CREDS_MISSING_RETRY);
+        return CREDS_MISSING_RETRY;
+    };
+
+    let output = match run_command_with_timeout(&bin, &["usage", "--json"], AGY_COMMAND_TIMEOUT) {
+        Ok(output) => output,
+        Err(err) => {
+            warn(ctx, &format!("agy poll failed: {err}"));
+            let retry = BACKOFF_MAX.min(POLL_INTERVAL * 4);
+            publish_stale(ctx, "agy", "network", retry);
+            return retry;
+        }
+    };
+
+    let mut snapshot = match classify_agy_process_output(&output) {
+        Ok(snapshot) => snapshot,
+        Err(AgyPollError::Unauthorized(_)) => {
+            // Silent degradation when agy is not logged in; mark stale if a
+            // prior snapshot existed.
+            publish_stale(ctx, "agy", "unauthorized", BACKOFF_MAX);
+            return BACKOFF_MAX;
+        }
+        Err(err) => {
+            warn(ctx, &format!("agy poll failed: {err}"));
+            let retry = BACKOFF_MAX.min(POLL_INTERVAL * 4);
+            publish_stale(ctx, "agy", "network", retry);
+            return retry;
+        }
+    };
+
+    if let Some(obj) = snapshot.as_object_mut() {
+        obj.insert("fetchedAt".into(), json!(now_ms()));
+    }
+
+    store_and_publish(ctx, "agy", snapshot);
+    POLL_INTERVAL
+}
+
+/// Spawn the host-wide poll threads. Call once from host setup — desktop `setup`
 /// or the headless server's startup, both of which have a HostContext by then.
 pub fn start(ctx: HostContext) {
     if std::env::var("BAT_DISABLE_USAGE_POLL").as_deref() == Ok("1") {
         return;
     }
+    let agy_ctx = ctx.clone();
     std::thread::Builder::new()
         .name("claude-usage-poll".into())
         .spawn(move || {
@@ -601,10 +1054,10 @@ pub fn start(ctx: HostContext) {
             // backoff (e.g. not logged in → 10 min retry) never starves the
             // codex cadence and vice versa.
             let tick = Duration::from_secs(30);
-            let mut claude_due = std::time::Instant::now();
-            let mut codex_due = std::time::Instant::now();
+            let mut claude_due = Instant::now();
+            let mut codex_due = Instant::now();
             loop {
-                let now = std::time::Instant::now();
+                let now = Instant::now();
                 if now >= claude_due {
                     claude_due = now + poll_once(&ctx, &client);
                 }
@@ -612,6 +1065,16 @@ pub fn start(ctx: HostContext) {
                     codex_due = now + poll_codex_once(&ctx);
                 }
                 std::thread::sleep(tick);
+            }
+        })
+        .ok();
+    std::thread::Builder::new()
+        .name("agy-usage-poll".into())
+        .spawn(move || {
+            std::thread::sleep(FIRST_POLL_DELAY);
+            loop {
+                let next_delay = poll_agy_once(&agy_ctx);
+                std::thread::sleep(next_delay);
             }
         })
         .ok();
@@ -854,5 +1317,332 @@ mod tests {
         assert!(
             normalize_codex_rate_limits(&json!({ "rateLimits": { "primary": "weird" } })).is_none()
         );
+    }
+
+    fn assert_approx(actual: Option<f64>, expected: f64) {
+        let actual = actual.expect("expected f64 value");
+        assert!(
+            (actual - expected).abs() < 1e-9,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn normalizes_live_agy_usage_response() {
+        let raw = json!({
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.7948818,
+                                    "reset_time": "2026-12-31T13:52:00Z"
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.8884816,
+                                    "reset_time": "2026-12-31T07:38:35Z"
+                                }
+                            ]
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {
+                                    "id": "3p-weekly",
+                                    "window": "weekly",
+                                    "remaining_fraction": 1
+                                },
+                                {
+                                    "id": "3p-5h",
+                                    "window": "5h",
+                                    "remaining_fraction": 1
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+
+        let out = normalize_agy_usage_response(&raw).expect("usable agy snapshot");
+        assert_eq!(out["provider"].as_str(), Some("agy"));
+        assert!(out["planType"].is_null());
+        assert!(out["accountEmail"].is_null());
+
+        // Top-level mirrors Gemini group.
+        assert_approx(out["fiveHour"]["remaining"].as_f64(), 0.8884816);
+        assert_approx(out["fiveHour"]["utilization"].as_f64(), 0.1115184);
+        assert_eq!(
+            out["fiveHour"]["resetsAt"].as_str(),
+            Some("2026-12-31T07:38:35Z")
+        );
+        assert_approx(out["sevenDay"]["remaining"].as_f64(), 0.7948818);
+        assert_approx(out["sevenDay"]["utilization"].as_f64(), 0.2051182);
+        assert_eq!(
+            out["sevenDay"]["resetsAt"].as_str(),
+            Some("2026-12-31T13:52:00Z")
+        );
+
+        // Gemini group.
+        assert_eq!(out["groups"]["gemini"]["name"].as_str(), Some("Gemini Models"));
+        assert_approx(out["groups"]["gemini"]["fiveHour"]["remaining"].as_f64(), 0.8884816);
+        assert_approx(out["groups"]["gemini"]["fiveHour"]["utilization"].as_f64(), 0.1115184);
+        assert_eq!(
+            out["groups"]["gemini"]["fiveHour"]["resetsAt"].as_str(),
+            Some("2026-12-31T07:38:35Z")
+        );
+        assert_approx(out["groups"]["gemini"]["sevenDay"]["remaining"].as_f64(), 0.7948818);
+        assert_approx(out["groups"]["gemini"]["sevenDay"]["utilization"].as_f64(), 0.2051182);
+        assert_eq!(
+            out["groups"]["gemini"]["sevenDay"]["resetsAt"].as_str(),
+            Some("2026-12-31T13:52:00Z")
+        );
+
+        // Third-party group with omitted reset_time when remaining == 1.
+        assert_eq!(
+            out["groups"]["thirdParty"]["name"].as_str(),
+            Some("Claude and GPT models")
+        );
+        assert_approx(out["groups"]["thirdParty"]["fiveHour"]["remaining"].as_f64(), 1.0);
+        assert_approx(out["groups"]["thirdParty"]["fiveHour"]["utilization"].as_f64(), 0.0);
+        assert!(out["groups"]["thirdParty"]["fiveHour"]["resetsAt"].is_null());
+        assert_approx(out["groups"]["thirdParty"]["sevenDay"]["remaining"].as_f64(), 1.0);
+        assert_approx(out["groups"]["thirdParty"]["sevenDay"]["utilization"].as_f64(), 0.0);
+        assert!(out["groups"]["thirdParty"]["sevenDay"]["resetsAt"].is_null());
+    }
+
+    #[test]
+    fn agy_top_level_handles_gemini_only_and_third_party_fallback() {
+        let gemini_only = normalize_agy_usage_response(&json!({
+            "data": {
+                "groups": [
+                    {
+                        "name": "Gemini Models",
+                        "buckets": [
+                            { "id": "gemini-5h", "window": "5h", "remaining_fraction": 0.4, "reset_time": "2026-12-31T08:00:00Z" }
+                        ]
+                    }
+                ]
+            }
+        }))
+        .expect("gemini-only snapshot");
+        assert_approx(gemini_only["fiveHour"]["remaining"].as_f64(), 0.4);
+        assert_approx(gemini_only["fiveHour"]["utilization"].as_f64(), 0.6);
+        assert!(gemini_only["sevenDay"].is_null());
+        assert!(gemini_only["groups"].get("thirdParty").is_none());
+
+        let tp_only = normalize_agy_usage_response(&json!({
+            "groups": [
+                {
+                    "buckets": [
+                        { "id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.25 }
+                    ]
+                }
+            ]
+        }))
+        .expect("3p-only fallback snapshot");
+        assert!(tp_only["fiveHour"].is_null());
+        assert_approx(tp_only["sevenDay"]["remaining"].as_f64(), 0.25);
+        assert_approx(tp_only["sevenDay"]["utilization"].as_f64(), 0.75);
+        assert!(tp_only["groups"].get("gemini").is_none());
+        assert_eq!(
+            tp_only["groups"]["thirdParty"]["name"].as_str(),
+            Some("Claude and GPT models")
+        );
+    }
+
+    #[test]
+    fn agy_ignores_unknown_groups_and_unknown_windows() {
+        let out = normalize_agy_usage_response(&json!({
+            "status": "SUCCESS",
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Experimental Future Pool",
+                            "buckets": [
+                                { "id": "exp-5h", "window": "5h", "remaining_fraction": 0.5 }
+                            ]
+                        },
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                { "id": "gemini-monthly", "window": "monthly", "remaining_fraction": 0.9 },
+                                { "id": "gemini-5h", "window": "5h", "remaining_fraction": 0.75 }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }))
+        .expect("valid group survives unknown group/window");
+        assert_approx(out["fiveHour"]["remaining"].as_f64(), 0.75);
+        assert!(out["sevenDay"].is_null());
+        assert_eq!(out["groups"].as_object().map(|m| m.len()), Some(1));
+        assert!(out["groups"].get("gemini").is_some());
+    }
+
+    #[test]
+    fn agy_schema_drift_non_success_and_numeric_bounds() {
+        assert!(matches!(
+            parse_agy_usage_bytes(b""),
+            Err(AgyPollError::InvalidJson(_))
+        ));
+        assert!(matches!(
+            parse_agy_usage_bytes(b"{not valid json"),
+            Err(AgyPollError::InvalidJson(_))
+        ));
+        assert!(matches!(
+            parse_agy_usage_bytes(b"{}"),
+            Err(AgyPollError::SchemaDrift)
+        ));
+        assert!(matches!(
+            parse_agy_usage_bytes(br#"{"status":"ERROR","message":"unauthenticated"}"#),
+            Err(AgyPollError::Unauthorized(_))
+        ));
+        assert!(normalize_agy_usage_response(&json!(null)).is_none());
+        assert!(normalize_agy_usage_response(&json!({})).is_none());
+        assert!(normalize_agy_usage_response(&json!({
+            "status": "ERROR",
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                { "id": "gemini-5h", "window": "5h", "remaining_fraction": 0.5 }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }))
+        .is_none());
+        assert!(normalize_agy_usage_response(&json!({
+            "status": "SUCCESS",
+            "groups": [
+                {
+                    "name": "Gemini Models",
+                    "buckets": [
+                        { "id": "gemini-5h", "window": "5h", "remaining_fraction": "NaN" },
+                        { "id": "gemini-weekly", "window": "weekly", "remaining_fraction": null }
+                    ]
+                }
+            ]
+        }))
+        .is_none());
+
+        assert!(normalize_agy_remaining(f64::NAN).is_none());
+        assert!(normalize_agy_remaining(f64::INFINITY).is_none());
+        assert!(normalize_agy_remaining(f64::NEG_INFINITY).is_none());
+
+        // Out-of-range finite values clamp cleanly to 0.0..=1.0.
+        let clamped = normalize_agy_usage_response(&json!({
+            "status": "SUCCESS",
+            "groups": [
+                {
+                    "name": "Gemini Models",
+                    "buckets": [
+                        { "id": "gemini-5h", "window": "5h", "remaining_fraction": -0.2 },
+                        { "id": "gemini-weekly", "window": "weekly", "remaining_fraction": 1.5 }
+                    ]
+                }
+            ]
+        }))
+        .expect("clamped finite values");
+        assert_approx(clamped["fiveHour"]["remaining"].as_f64(), 0.0);
+        assert_approx(clamped["fiveHour"]["utilization"].as_f64(), 1.0);
+        assert_approx(clamped["sevenDay"]["remaining"].as_f64(), 1.0);
+        assert_approx(clamped["sevenDay"]["utilization"].as_f64(), 0.0);
+    }
+
+    #[test]
+    fn agy_env_sanitization_strips_antigravity_keys_only() {
+        let input = vec![
+            ("HOME", "/Users/tester"),
+            ("PATH", "/usr/bin:/bin"),
+            ("ANTIGRAVITY_CLI_ALIAS", "agy"),
+            ("ANTIGRAVITY_AGENT", "1"),
+            ("antigravity_session_id", "abc"),
+            ("USER", "tester"),
+        ];
+        let out = sanitized_agy_env(input);
+        let keys: Vec<String> = out
+            .iter()
+            .map(|(k, _)| k.to_string_lossy().to_string())
+            .collect();
+        assert_eq!(keys, vec!["HOME", "PATH", "USER"]);
+        assert_eq!(out[0].1, OsString::from("/Users/tester"));
+        assert_eq!(out[1].1, OsString::from("/usr/bin:/bin"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_subprocess_timeout_kills_child_within_bound() {
+        let started = Instant::now();
+        let err = run_command_with_timeout(
+            Path::new("/bin/sleep"),
+            &["5"],
+            Duration::from_millis(150),
+        )
+        .expect_err("sleep 5 must time out");
+        assert_eq!(err, AgyPollError::Timeout);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "timeout took too long: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_subprocess_timeout_bounds_descendant_holding_pipes_open() {
+        let started = Instant::now();
+        let err = run_command_with_timeout(
+            Path::new("/bin/sh"),
+            &["-c", "(/bin/sleep 5) & exit 0"],
+            Duration::from_millis(250),
+        )
+        .expect_err("descendant holding stdout/stderr open must time out");
+        assert_eq!(err, AgyPollError::Timeout);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "pipe collection after child exit took too long: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_subprocess_classifies_auth_and_nonzero_exit() {
+        let auth_out = run_command_with_timeout(
+            Path::new("/bin/sh"),
+            &["-c", "echo 'Error: unauthenticated, please login' >&2; exit 1"],
+            Duration::from_secs(5),
+        )
+        .expect("sh completes");
+        assert!(matches!(
+            classify_agy_process_output(&auth_out),
+            Err(AgyPollError::Unauthorized(_))
+        ));
+
+        let err_out = run_command_with_timeout(
+            Path::new("/bin/sh"),
+            &["-c", "echo 'connection refused' >&2; exit 2"],
+            Duration::from_secs(5),
+        )
+        .expect("sh completes");
+        assert!(matches!(
+            classify_agy_process_output(&err_out),
+            Err(AgyPollError::NonZeroExit { code: Some(2), .. })
+        ));
     }
 }

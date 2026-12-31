@@ -1,7 +1,7 @@
 import { createBackoff, formatError } from '../utils/resume-recovery'
 import { persistTranscriptArchive, readArchivePage, releaseArchivedSnapshots, transcriptArchivePrefix, type ArchivePage } from '../utils/transcript-window'
 import { host, isTauri } from '../host-api'
-import { useState, useEffect, useRef, useCallback, useMemo, Fragment, cloneElement, isValidElement, memo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore, Fragment, cloneElement, isValidElement, memo } from 'react'
 import { describePendingAction } from '../utils/attention'
 import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +11,7 @@ import { isToolCall, normalizeMessageItem, normalizeMessageItems } from '../type
 import { BoundedSeenIds, dedupeMessagesById } from '../utils/message-dedupe'
 import type { AgyEffortLevel } from '../types'
 import { normalizeAgentParams } from '../types/agent-profiles'
-import { settingsStore, useSettings } from '../stores/settings-store'
+import { settingsStore } from '../stores/settings-store'
 import { workspaceStore } from '../stores/workspace-store'
 import { shallowEqual } from '../stores/use-store'
 import { getAgentPreset } from '../types/agent-presets'
@@ -33,8 +33,17 @@ import {
   DEFAULT_AGY_EFFORT,
   DEFAULT_AGY_MODEL,
   displayNameForAgyModel,
+  formatAgyResetRemaining,
+  formatAgyUsageBadge,
   normalizeAgyEffort,
+  resolveAgyUsageGroup,
 } from '../utils/agy-models'
+import {
+  getHostUsageSnapshot,
+  subscribeHostUsage,
+  type HostUsageSnapshot,
+} from '../utils/claude-usage-cache'
+import { PERMISSION_MODES, PERMISSION_MODE_LABELS, normalizePermissionMode } from '../utils/permission-modes'
 import { shouldNavigateInputHistoryFromTextarea } from '../utils/input-history-navigation'
 import { buildSnippetContextPrompt, parseSnippetSlashCommand, type SnippetForContext } from '../utils/snippet-command'
 import { createToolRenderCache, getOrComputeToolRender, pruneToolRenderCache } from '../utils/tool-result-cache'
@@ -269,6 +278,28 @@ type AgyAgentPanelContentProps = Omit<AgyAgentPanelProps, 'isActive'> & {
   activation: PanelActivation
 }
 
+const subscribeSettingsStore = (listener: () => void) => settingsStore.subscribe(listener)
+
+function useAgySettings<U>(
+  selector: (state: ReturnType<typeof settingsStore.getSettings>) => U,
+  isEqual: (a: U, b: U) => boolean = Object.is,
+): U {
+  const cacheRef = useRef<{ state: ReturnType<typeof settingsStore.getSettings>; selected: U } | null>(null)
+  const getSnapshot = () => {
+    const state = settingsStore.getSettings()
+    const cached = cacheRef.current
+    if (cached && cached.state === state) return cached.selected
+    const selected = selector(state)
+    if (cached && isEqual(cached.selected, selected)) {
+      cacheRef.current = { state, selected: cached.selected }
+      return cached.selected
+    }
+    cacheRef.current = { state, selected }
+    return selected
+  }
+  return useSyncExternalStore(subscribeSettingsStore, getSnapshot, getSnapshot)
+}
+
 export function AgyAgentPanel({ isActive, ...props }: Readonly<AgyAgentPanelProps>) {
   const activation = usePanelActivation(isActive)
   return <AgyAgentPanelContent {...props} activation={activation} />
@@ -288,7 +319,7 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
   onUnreadChange,
   onBusyChange,
 }: Readonly<AgyAgentPanelContentProps>) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const terminal = workspaceStore.getState().terminals.find(t => t.id === sessionId)
   const isWorktreeSession = terminal?.agentPreset === 'agy-agent-worktree'
   const normalizedAgentParams = normalizeAgentParams(terminal?.agentPreset, terminal?.agentParams)
@@ -349,7 +380,7 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
   })
   const [permissionMode, setPermissionMode] = useState<string>(() => {
     const tState = workspaceStore.getState().terminals.find(t => t.id === sessionId)
-    return tState?.permissionMode || 'default'
+    return normalizePermissionMode(tState?.permissionMode)
   })
   const [currentModel, setCurrentModel] = useState<string>(() => {
     const tState = workspaceStore.getState().terminals.find(t => t.id === sessionId)
@@ -376,6 +407,37 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
   const [effortChangeError, setEffortChangeError] = useState('')
   const [accountInfo, setAccountInfo] = useState<AgyAccountInfo | null>(null)
   const [slashCommands, setSlashCommands] = useState<SlashCommandInfo[]>([])
+  const [agyUsage, setAgyUsage] = useState<HostUsageSnapshot | null>(() => getHostUsageSnapshot('agy'))
+  const [usageTickNow, setUsageTickNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    const apply = () => setAgyUsage(getHostUsageSnapshot('agy'))
+    apply()
+    return subscribeHostUsage(apply)
+  }, [])
+
+  const activeUsageModel = sessionMeta?.model || currentModel
+  const activeUsageGroup = useMemo(
+    () => resolveAgyUsageGroup(agyUsage, activeUsageModel),
+    [agyUsage, activeUsageModel],
+  )
+  const hasActiveUsageReset = Boolean(activeUsageGroup?.fiveHour?.resetsAt || activeUsageGroup?.sevenDay?.resetsAt)
+  const runUsageResetTicker = useCallback(() => {
+    if (!hasActiveUsageReset) return
+    setUsageTickNow(Date.now())
+    const timer = window.setInterval(() => setUsageTickNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [hasActiveUsageReset])
+  usePanelActiveEffect(activation, runUsageResetTicker)
+
+  const lastLoggedAgyStaleRef = useRef<string | null>(null)
+  useEffect(() => {
+    const staleKey = agyUsage?.stale ? `${agyUsage.stale.reason}:${agyUsage.stale.retryAt ?? ''}` : null
+    if (staleKey && staleKey !== lastLoggedAgyStaleRef.current) {
+      host.debug.log(`[Agy:${sessionId.slice(0, 8)}] host usage degraded reason=${agyUsage!.stale!.reason}`)
+    }
+    lastLoggedAgyStaleRef.current = staleKey
+  }, [agyUsage?.stale, sessionId])
 
   const currentModelLabel = useMemo(() => {
     const live = availableModels.find(m => m.value === currentModel)
@@ -532,7 +594,7 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
     }).catch(() => setPlanFileTitle(null))
   }, [activePlanFile, planFileTrigger])
 
-  const statuslineConfig = useSettings(() => settingsStore.getStatuslineItems(), shallowEqual)
+  const statuslineConfig = useAgySettings(() => settingsStore.getStatuslineItems(), shallowEqual)
   const [showSlashMenu, setShowSlashMenu] = useState(false)
   const showSlashMenuRef = useRef(false)
   const [slashFilter, setSlashFilter] = useState('')
@@ -667,7 +729,7 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; kind: 'messages' } | null>(null)
   const activeTasksRef = useRef<HTMLDivElement>(null)
   const [aboveViewportUserMsgIds, setAboveViewportUserMsgIds] = useState<Set<string>>(new Set())
-  const claudeFontSize = useSettings(s => s.fontSize)
+  const claudeFontSize = useAgySettings(s => s.fontSize)
   const userMsgRefsMap = useRef<Map<string, HTMLDivElement>>(new Map())
   const observerRef = useRef<IntersectionObserver | null>(null)
 
@@ -2560,16 +2622,8 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
     textareaRef.current?.focus()
   }, [sessionId, markInterruptedTurn, setStreamingText, setStreamingThinking])
 
-  const permissionModes = ['default', 'auto', 'acceptEdits', 'dontAsk', 'bypassPermissions', 'bypassPlan', 'plan'] as const
-  const permissionModeLabels: Record<string, string> = {
-    default: '✏ Ask before edits',
-    auto: '🤖 Auto (AI-reviewed)',
-    acceptEdits: '✏ Auto-accept edits',
-    dontAsk: '🚫 Never ask (deny)',
-    bypassPermissions: '⚠ Bypass permissions',
-    bypassPlan: '📋 Plan (auto-approve)',
-    plan: '📋 Plan mode',
-  }
+  const permissionModes = PERMISSION_MODES
+  const permissionModeLabels = PERMISSION_MODE_LABELS
 
   const handlePermissionModeCycle = useCallback(async () => {
     const allowBypass = settingsStore.getSettings().allowBypassPermissions
@@ -4622,6 +4676,43 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
 
       {/* Built-in Status line */}
       {(() => {
+        const agyStaleSuffix = agyUsage?.stale
+          ? ` (${t(agyUsage.stale.reason === 'rate_limited' ? 'usage.pausedRateLimited' : agyUsage.stale.reason === 'unauthorized' ? 'usage.pausedUnauthorized' : 'usage.pausedNetwork')})`
+          : ''
+        const renderAgyUsageBadgeItem = (windowKey: '5h' | '7d') => {
+          if (!activeUsageGroup) return null
+          const win = windowKey === '5h' ? activeUsageGroup.fiveHour : activeUsageGroup.sevenDay
+          const badge = formatAgyUsageBadge(windowKey, win, activeUsageGroup.groupName)
+          if (!badge) return null
+          return (
+            <span
+              key={`usage${windowKey}`}
+              className="claude-statusline-item"
+              style={{ color: badge.color }}
+              title={`${badge.title}${agyStaleSuffix}`}
+            >
+              {badge.text}
+            </span>
+          )
+        }
+        const renderAgyUsageResetItem = (windowKey: '5h' | '7d') => {
+          const resetsAt = windowKey === '5h'
+            ? activeUsageGroup?.fiveHour?.resetsAt
+            : activeUsageGroup?.sevenDay?.resetsAt
+          if (!activeUsageGroup || resetsAt == null) return null
+          const resetLabel = new Date(resetsAt).toLocaleString(i18n.language, {
+            weekday: 'long', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+          })
+          return (
+            <span
+              key={`usage${windowKey}Reset`}
+              className="claude-statusline-item"
+              title={`${activeUsageGroup.groupName} · ${windowKey} reset: ${resetLabel}${agyStaleSuffix}`}
+            >
+              ↻{formatAgyResetRemaining(resetsAt, usageTickNow)}
+            </span>
+          )
+        }
         const renderers: Record<string, () => React.ReactNode | null> = {
           sessionId: () => (
             <span
@@ -4704,6 +4795,10 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
             const ws = workspaceId ? workspaceStore.getState().workspaces.find(w => w.id === workspaceId) : null
             return ws ? <span key="workspace" className="claude-statusline-item">{ws.alias || ws.name}</span> : null
           },
+          usage5h: () => renderAgyUsageBadgeItem('5h'),
+          usage5hReset: () => renderAgyUsageResetItem('5h'),
+          usage7d: () => renderAgyUsageBadgeItem('7d'),
+          usage7dReset: () => renderAgyUsageResetItem('7d'),
           prompts: () => (
             <span
               key="prompts"
@@ -4722,7 +4817,7 @@ const AgyAgentPanelContent = memo(function AgyAgentPanelContent({
           for (const item of items) {
             let node = renderers[item.id]?.()
             if (!node) continue
-            if (item.color && isValidElement(node)) {
+            if (item.color && item.id !== 'usage5h' && item.id !== 'usage7d' && isValidElement(node)) {
               node = cloneElement(node, { style: { ...(node.props.style || {}), color: item.color } })
             }
             nodes.push(node)
